@@ -148,6 +148,8 @@ private fun securePrefs(context:Context)=try {
  var backupMessage by remember{mutableStateOf("")}
  var snapshotFolder by remember{mutableStateOf(prefs.getString("snapshot_folder",null))}
  var retentionDays by remember{mutableIntStateOf(prefs.getInt("recording_retention_days",0))}
+ var maxStorageGb by remember{mutableIntStateOf(prefs.getInt("recording_max_storage_gb",0))}
+ var showQuotaDialog by remember{mutableStateOf(false)}
  var showRetentionDialog by remember{mutableStateOf(false)}
  var storageSummary by remember{mutableStateOf("Υπολογισμός χώρου εγγραφών…")}
  var refreshingStorage by remember{mutableStateOf(false)}
@@ -158,17 +160,17 @@ private fun securePrefs(context:Context)=try {
  var unlocked by remember{mutableStateOf(prefs.getString("pin_hash",null)==null)}
  var newPin by remember{mutableStateOf("")}
  var confirmPin by remember{mutableStateOf("")}
- val exportBackup=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->if(uri!=null){runCatching{context.contentResolver.openOutputStream(uri)?.use{out->out.write(JSONObject().put("format","my-cameras-backup-v1").put("cameras",JSONArray(prefs.getString("cameras","[]")?:"[]")).put("dark",dark).put("recordingRetentionDays",retentionDays).toString(2).toByteArray(Charsets.UTF_8))};backupMessage="Το αντίγραφο ασφαλείας αποθηκεύτηκε."}.onFailure{backupMessage="Αποτυχία αποθήκευσης: ${it.message}"}}}
- val importBackup=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null){runCatching{val raw=context.contentResolver.openInputStream(uri)!!.bufferedReader().use{it.readText()};val obj=JSONObject(raw);require(obj.optString("format")=="my-cameras-backup-v1"){"Μη έγκυρο αρχείο MY CAMERAS"};val array=obj.getJSONArray("cameras");val restored=loadCameras(array.toString());prefs.edit().putString("cameras",saveCameras(restored)).putBoolean("dark",obj.optBoolean("dark",true)).apply();cameras=restored;dark=obj.optBoolean("dark",true);retentionDays=obj.optInt("recordingRetentionDays",0).coerceIn(0,60);prefs.edit().putInt("recording_retention_days",retentionDays).apply();backupMessage="Η επαναφορά ολοκληρώθηκε. Κάμερες: ${restored.size}"}.onFailure{backupMessage="Αποτυχία επαναφοράς: ${it.message}"}}}
+ val exportBackup=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->if(uri!=null){runCatching{context.contentResolver.openOutputStream(uri)?.use{out->out.write(JSONObject().put("format","my-cameras-backup-v1").put("cameras",JSONArray(prefs.getString("cameras","[]")?:"[]")).put("dark",dark).put("recordingRetentionDays",retentionDays).put("recordingMaxStorageGb",maxStorageGb).toString(2).toByteArray(Charsets.UTF_8))};backupMessage="Το αντίγραφο ασφαλείας αποθηκεύτηκε."}.onFailure{backupMessage="Αποτυχία αποθήκευσης: ${it.message}"}}}
+ val importBackup=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null){runCatching{val raw=context.contentResolver.openInputStream(uri)!!.bufferedReader().use{it.readText()};val obj=JSONObject(raw);require(obj.optString("format")=="my-cameras-backup-v1"){"Μη έγκυρο αρχείο MY CAMERAS"};val array=obj.getJSONArray("cameras");val restored=loadCameras(array.toString());prefs.edit().putString("cameras",saveCameras(restored)).putBoolean("dark",obj.optBoolean("dark",true)).apply();cameras=restored;dark=obj.optBoolean("dark",true);retentionDays=obj.optInt("recordingRetentionDays",0).coerceIn(0,60);maxStorageGb=obj.optInt("recordingMaxStorageGb",0).coerceIn(0,500);prefs.edit().putInt("recording_retention_days",retentionDays).putInt("recording_max_storage_gb",maxStorageGb).apply();backupMessage="Η επαναφορά ολοκληρώθηκε. Κάμερες: ${restored.size}"}.onFailure{backupMessage="Αποτυχία επαναφοράς: ${it.message}"}}}
  val scope= rememberCoroutineScope()
  LaunchedEffect(retentionDays) {
-  storageSummary = withContext(Dispatchers.IO) { cleanupOldRecordings(context, retentionDays) }
+  storageSummary = withContext(Dispatchers.IO) { cleanupOldRecordings(context, retentionDays, maxStorageGb) }
  }
  LaunchedEffect(tab) {
   if (tab == 1) {
    refreshingStorage = true
    try {
-    storageSummary = withContext(Dispatchers.IO) { cleanupOldRecordings(context, retentionDays) }
+    storageSummary = withContext(Dispatchers.IO) { cleanupOldRecordings(context, retentionDays, maxStorageGb) }
    } finally {
     refreshingStorage = false
    }
@@ -201,6 +203,10 @@ private fun securePrefs(context:Context)=try {
       },enabled=!refreshingStorage,modifier=Modifier.fillMaxWidth()) {
        if(refreshingStorage) CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp) else Icon(Icons.Default.Refresh,null)
        Spacer(Modifier.width(8.dp));Text(if(refreshingStorage)"Ανανέωση…" else "Ανανέωση στοιχείων χώρου")
+      }
+      OutlinedButton(onClick={showQuotaDialog=true},modifier=Modifier.fillMaxWidth()) {
+       Icon(Icons.Default.Storage,null);Spacer(Modifier.width(8.dp))
+       Text(if(maxStorageGb==0)"Όριο χώρου: Χωρίς όριο" else "Όριο χώρου εγγραφών: $maxStorageGb GB")
       }
       OutlinedButton(onClick={showRetentionDialog=true},modifier=Modifier.fillMaxWidth()) {
        Icon(Icons.Default.AutoDelete,null);Spacer(Modifier.width(8.dp))
@@ -424,7 +430,7 @@ private fun exportRecordingToFolder(context: Context, file: File, treeUri: Strin
     return "Η εγγραφή αποθηκεύτηκε και στην επιλεγμένη κάρτα SD."
 }
 
-private fun cleanupOldRecordings(context: Context, retentionDays: Int): String {
+private fun cleanupOldRecordings(context: Context, retentionDays: Int, maxStorageGb: Int): String {
     val directory = recordingsDirectory(context)
     val recordings = directory.listFiles()
         ?.filter { it.isFile && it.extension.equals("ts", ignoreCase = true) }
@@ -432,9 +438,20 @@ private fun cleanupOldRecordings(context: Context, retentionDays: Int): String {
     var deletedCount = 0
     if (retentionDays > 0) {
         val cutoff = System.currentTimeMillis() - retentionDays * 24L * 60L * 60L * 1000L
-        recordings.filter { it.lastModified() < cutoff }.forEach { file ->
+        recordings.filter { it.lastModified() < cutoff && !File(file.absolutePath + ".keep").exists() }.forEach { file ->
             if (file.delete()) deletedCount++
         }
+    }
+    if (maxStorageGb > 0) {
+        var currentBytes = directory.listFiles()?.filter { it.isFile && it.extension.equals("ts", true) }?.sumOf { it.length() } ?: 0L
+        val limitBytes = maxStorageGb.toLong() * 1024L * 1024L * 1024L
+        directory.listFiles()?.filter { it.isFile && it.extension.equals("ts", true) && !File(it.absolutePath + ".keep").exists() }
+            ?.sortedBy { it.lastModified() }?.forEach { file ->
+                if (currentBytes > limitBytes && file.delete()) {
+                    currentBytes -= file.length()
+                    deletedCount++
+                }
+            }
     }
     val remaining = directory.listFiles()
         ?.filter { it.isFile && it.extension.equals("ts", ignoreCase = true) }
@@ -1013,6 +1030,20 @@ private fun showMotionNotification(context: Context, camera: CameraEntry) {
   Text("Υποστηριζόμενες ροές: RTSP, HTTP/HTTPS, HLS και DASH. RTMP, MJPEG και κλειστά πρωτόκολλα κατασκευαστών δεν υποστηρίζονται ακόμη.",style=MaterialTheme.typography.bodySmall)
  }
 
+  if(showQuotaDialog) AlertDialog(
+   onDismissRequest={showQuotaDialog=false},
+   title={Text("Όριο χώρου εγγραφών")},
+   text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+    Text("Όταν ξεπεραστεί το όριο, διαγράφονται πρώτα τα παλαιότερα μη προστατευμένα βίντεο.")
+    listOf(0,2,5,10,20,50,100).forEach { value ->
+     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+      RadioButton(selected=maxStorageGb==value,onClick={maxStorageGb=value;prefs.edit().putInt("recording_max_storage_gb",value).apply();showQuotaDialog=false})
+      Text(if(value==0)"Χωρίς όριο" else "$value GB")
+     }
+    }
+   }},
+   confirmButton={TextButton(onClick={showQuotaDialog=false}){Text("Κλείσιμο")}}
+  )
   if(showRecordings) AlertDialog(
    onDismissRequest={showRecordings=false},
    title={Text("Αποθηκευμένα βίντεο")},
@@ -1025,8 +1056,13 @@ private fun showMotionNotification(context: Context, camera: CameraEntry) {
         Text(file.name,style=MaterialTheme.typography.bodyMedium)
         Text("${String.format("%.1f",file.length()/1048576.0)} MB",style=MaterialTheme.typography.labelSmall)
        }
+       IconButton(onClick={
+        val marker=File(file.absolutePath+".keep")
+        if(marker.exists()) marker.delete() else marker.writeText("protected")
+        recordingMessage=if(marker.exists())"Η εγγραφή προστατεύτηκε." else "Η προστασία αφαιρέθηκε."
+       }) { Icon(if(File(file.absolutePath+".keep").exists()) Icons.Default.Lock else Icons.Default.LockOpen,"Προστασία εγγραφής") }
        IconButton(onClick={playbackFile=file;showRecordings=false}) { Icon(Icons.Default.PlayArrow,"Αναπαραγωγή") }
-       IconButton(onClick={if(file.delete()) recordings=recordings.filterNot{it==file} else recordingMessage="Δεν ήταν δυνατή η διαγραφή του αρχείου."}) { Icon(Icons.Default.Delete,"Διαγραφή") }
+       IconButton(onClick={if(file.delete()){File(file.absolutePath+".keep").delete();recordings=recordings.filterNot{it==file}} else recordingMessage="Δεν ήταν δυνατή η διαγραφή του αρχείου."}) { Icon(Icons.Default.Delete,"Διαγραφή") }
       }
      }
     }
