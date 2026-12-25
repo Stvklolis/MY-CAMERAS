@@ -1,10 +1,13 @@
 package com.mycameras.app
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -67,6 +70,9 @@ private fun securePrefs(context:Context)=try {
  var discovered by remember{mutableStateOf<List<CameraEntry>>(emptyList())}
  var scanning by remember{mutableStateOf(false)}
  var message by remember{mutableStateOf("Πρόσθεσε κάμερα με RTSP ή αναζήτησε συσκευές ONVIF στο Wi-Fi.")}
+ var backupMessage by remember{mutableStateOf("")}
+ val exportBackup=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->if(uri!=null){runCatching{context.contentResolver.openOutputStream(uri)?.use{out->out.write(JSONObject().put("format","my-cameras-backup-v1").put("cameras",JSONArray(prefs.getString("cameras","[]")?:"[]")).put("dark",dark).toString(2).toByteArray(Charsets.UTF_8))};backupMessage="Το αντίγραφο ασφαλείας αποθηκεύτηκε."}.onFailure{backupMessage="Αποτυχία αποθήκευσης: ${it.message}"}}}
+ val importBackup=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null){runCatching{val raw=context.contentResolver.openInputStream(uri)!!.bufferedReader().use{it.readText()};val obj=JSONObject(raw);require(obj.optString("format")=="my-cameras-backup-v1"){"Μη έγκυρο αρχείο MY CAMERAS"};val array=obj.getJSONArray("cameras");val restored=loadCameras(array.toString());prefs.edit().putString("cameras",saveCameras(restored)).putBoolean("dark",obj.optBoolean("dark",true)).apply();cameras=restored;dark=obj.optBoolean("dark",true);backupMessage="Η επαναφορά ολοκληρώθηκε. Κάμερες: ${restored.size}"}.onFailure{backupMessage="Αποτυχία επαναφοράς: ${it.message}"}}}
  val scope= rememberCoroutineScope()
  MaterialTheme(colorScheme=if(dark) darkColorScheme() else lightColorScheme()){
   Scaffold(topBar={TopAppBar(title={Column{Text("MY CAMERAS",fontWeight=FontWeight.Bold);Text("Κέντρο παρακολούθησης",style=MaterialTheme.typography.labelSmall)}},navigationIcon={if(selected!=null||multiView)IconButton(onClick={selected=null;multiView=false}){Icon(Icons.Default.ArrowBack,"Πίσω")}},actions={IconButton(onClick={tab=1;selected=null}){Icon(Icons.Default.Settings,"Ρυθμίσεις")}})},
@@ -76,6 +82,11 @@ private fun securePrefs(context:Context)=try {
     tab==1 -> Column(Modifier.padding(pad).fillMaxSize().padding(16.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
       Text("Ρυθμίσεις",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
       Card { Row(Modifier.fillMaxWidth().padding(16.dp),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Σκούρο θέμα");Text("Αλλαγή εμφάνισης",style=MaterialTheme.typography.bodySmall)};Switch(dark,{dark=it;prefs.edit().putBoolean("dark",it).apply()})} }
+      Text("Αντίγραφο ασφαλείας",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+      Text("Αποθήκευσε τις κάμερες και τις ρυθμίσεις σε αρχείο ή επανάφερε προηγούμενο αντίγραφο.",style=MaterialTheme.typography.bodySmall)
+      OutlinedButton(onClick={exportBackup.launch("MY-CAMERAS-backup.json")},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Save,null);Spacer(Modifier.width(8.dp));Text("Δημιουργία αντιγράφου ασφαλείας")}
+      OutlinedButton(onClick={importBackup.launch(arrayOf("application/json"))},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Restore,null);Spacer(Modifier.width(8.dp));Text("Επαναφορά αντιγράφου")}
+      if(backupMessage.isNotBlank())Text(backupMessage,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.secondary)
       Text("Ασφάλεια: τα στοιχεία σύνδεσης αποθηκεύονται τοπικά σε κρυπτογραφημένες προτιμήσεις Android (με εφεδρική αποθήκευση αν η συσκευή δεν υποστηρίζει την κρυπτογράφηση).",style=MaterialTheme.typography.bodyMedium)
       Text("Η πρόσβαση εκτός σπιτιού, ειδοποιήσεις κίνησης και PTZ απαιτούν έλεγχο συμβατότητας ανά μοντέλο κάμερας.",style=MaterialTheme.typography.bodySmall)
       Text("MY CAMERAS · 0.3.0",style=MaterialTheme.typography.labelSmall)
