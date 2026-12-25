@@ -62,12 +62,13 @@ private fun securePrefs(context:Context)=try {
  var showAdd by remember{mutableStateOf(false)}
  var cameras by remember{mutableStateOf(loadCameras(prefs.getString("cameras","[]")?:"[]"))}
  var selected by remember{mutableStateOf<CameraEntry?>(null)}
+ var multiView by remember{mutableStateOf(false)}
  var discovered by remember{mutableStateOf<List<CameraEntry>>(emptyList())}
  var scanning by remember{mutableStateOf(false)}
  var message by remember{mutableStateOf("Πρόσθεσε κάμερα με RTSP ή αναζήτησε συσκευές ONVIF στο Wi-Fi.")}
  val scope= rememberCoroutineScope()
  MaterialTheme(colorScheme=if(dark) darkColorScheme() else lightColorScheme()){
-  Scaffold(topBar={TopAppBar(title={Column{Text("MY CAMERAS",fontWeight=FontWeight.Bold);Text("Κέντρο παρακολούθησης",style=MaterialTheme.typography.labelSmall)}},navigationIcon={if(selected!=null)IconButton(onClick={selected=null}){Icon(Icons.Default.ArrowBack,"Πίσω")}},actions={IconButton(onClick={tab=1;selected=null}){Icon(Icons.Default.Settings,"Ρυθμίσεις")}})},
+  Scaffold(topBar={TopAppBar(title={Column{Text("MY CAMERAS",fontWeight=FontWeight.Bold);Text("Κέντρο παρακολούθησης",style=MaterialTheme.typography.labelSmall)}},navigationIcon={if(selected!=null||multiView)IconButton(onClick={selected=null;multiView=false}){Icon(Icons.Default.ArrowBack,"Πίσω")}},actions={IconButton(onClick={tab=1;selected=null}){Icon(Icons.Default.Settings,"Ρυθμίσεις")}})},
    bottomBar={NavigationBar{NavigationBarItem(tab==0,{tab=0;selected=null},{Icon(Icons.Default.Videocam,null)},label={Text("Κάμερες")});NavigationBarItem(tab==1,{tab=1;selected=null},{Icon(Icons.Default.Settings,null)},label={Text("Ρυθμίσεις")})}},
    floatingActionButton={if(tab==0&&selected==null)FloatingActionButton(onClick={showAdd=true}){Icon(Icons.Default.Add,"Προσθήκη")}}){pad->
    when {
@@ -78,10 +79,12 @@ private fun securePrefs(context:Context)=try {
       Text("Η πρόσβαση εκτός σπιτιού, ειδοποιήσεις κίνησης και PTZ απαιτούν έλεγχο συμβατότητας ανά μοντέλο κάμερας.",style=MaterialTheme.typography.bodySmall)
       Text("MY CAMERAS · 0.3.0",style=MaterialTheme.typography.labelSmall)
     }
+    multiView -> MultiCameraScreen(cameras.take(4))
     selected!=null -> LiveCameraScreen(selected!!)
     else -> Column(Modifier.padding(pad).fillMaxSize().padding(16.dp)){
       Text("Οι κάμερές μου",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
       Text("Ζωντανή προβολή RTSP και αναζήτηση ONVIF.",style=MaterialTheme.typography.bodyMedium)
+      if(cameras.size>=2){ Spacer(Modifier.height(8.dp)); OutlinedButton(onClick={multiView=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.GridView,null);Spacer(Modifier.width(8.dp));Text("Προβολή έως 4 καμερών μαζί")} }
       Spacer(Modifier.height(10.dp))
       Button(onClick={scanning=true;message="Αναζήτηση ONVIF στο τοπικό Wi-Fi…";scope.launch{val r=withContext(Dispatchers.IO){discoverOnvif(context)};discovered=r;scanning=false;message=if(r.isEmpty())"Δεν βρέθηκαν ONVIF συσκευές. Μπορείς να προσθέσεις κάμερα χειροκίνητα." else "Βρέθηκαν ${r.size} συσκευές."}},enabled=!scanning,modifier=Modifier.fillMaxWidth()){
        if(scanning)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp) else Icon(Icons.Default.Search,null);Spacer(Modifier.width(8.dp));Text(if(scanning)"Αναζήτηση…" else "Αναζήτηση καμερών στο Wi-Fi")
@@ -95,6 +98,47 @@ private fun securePrefs(context:Context)=try {
    }
   }
   if(showAdd) AddCameraDialog(onDismiss={showAdd=false}){c->cameras=cameras+c;prefs.edit().putString("cameras",saveCameras(cameras)).apply();showAdd=false}
+ }
+}
+
+
+@Composable private fun MultiCameraScreen(cameras:List<CameraEntry>){
+ val context=LocalContext.current
+ val players= remember(cameras.map{it.id}) {
+  cameras.map { camera ->
+   ExoPlayer.Builder(context).build().apply {
+    if(camera.streamUrl.isNotBlank()) {
+     val raw=camera.streamUrl.trim()
+     val uri=if(camera.username.isNotBlank()&&!raw.contains("@")&&raw.startsWith("rtsp://")) {
+      val rest=raw.removePrefix("rtsp://")
+      Uri.parse("rtsp://${Uri.encode(camera.username)}:${Uri.encode(camera.password)}@${rest}")
+     } else Uri.parse(raw)
+     setMediaSource(RtspMediaSource.Factory().setForceUseRtpTcp(true).createMediaSource(MediaItem.fromUri(uri)))
+     prepare();playWhenReady=true
+    }
+   }
+  }
+ }
+ DisposableEffect(players){onDispose{players.forEach{it.release()}}}
+ Column(Modifier.fillMaxSize().padding(8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+  Text("Ταυτόχρονη προβολή",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+  Text("Έως 4 κάμερες • Η ροή εξαρτάται από τη συμβατότητα RTSP.",style=MaterialTheme.typography.bodySmall)
+  val rows=(cameras.size+1)/2
+  repeat(rows){r->
+   Row(Modifier.weight(1f).fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+    repeat(2){c->
+     val index=r*2+c
+     if(index<cameras.size){
+      Column(Modifier.weight(1f).fillMaxHeight()){
+       Text(cameras[index].name,style=MaterialTheme.typography.labelLarge,maxLines=1)
+       if(cameras[index].streamUrl.isBlank()){
+        Card(Modifier.fillMaxSize()){Box(contentAlignment=Alignment.Center){Text("Δεν υπάρχει RTSP URL",style=MaterialTheme.typography.bodySmall)}}
+       }else AndroidView(factory={ctx->PlayerView(ctx).apply{player=players[index];useController=true}},modifier=Modifier.fillMaxSize())
+      }
+     }else Spacer(Modifier.weight(1f))
+    }
+   }
+  }
  }
 }
 
