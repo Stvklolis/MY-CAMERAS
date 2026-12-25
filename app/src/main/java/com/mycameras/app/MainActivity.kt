@@ -677,6 +677,32 @@ private suspend fun pullOnvifMessages(camera: CameraEntry, subscription: OnvifPu
         "<tev:PullMessages><tev:Timeout>PT15S</tev:Timeout><tev:MessageLimit>10</tev:MessageLimit></tev:PullMessages>"
     )
 
+private suspend fun monitorOnvifMotion(
+    camera: CameraEntry,
+    context: Context,
+    onStatus: (String) -> Unit
+) {
+    var subscription: OnvifPullPointSubscription? = null
+    var subscriptionCreatedAt = 0L
+    var motionWasActive = false
+    while (kotlin.coroutines.coroutineContext.isActive) {
+        if (subscription == null || System.currentTimeMillis() - subscriptionCreatedAt >= 4 * 60 * 1000L) {
+            subscription = createOnvifPullPointSubscription(camera)
+            subscriptionCreatedAt = System.currentTimeMillis()
+            onStatus("Ενεργή παρακολούθηση ONVIF συμβάντων…")
+        }
+        val events = pullOnvifMessages(camera, subscription)
+        val motionIsActive = containsActiveMotionEvent(events)
+        if (motionIsActive && !motionWasActive) {
+            showMotionNotification(context, camera)
+            onStatus("Εντοπίστηκε κίνηση · στάλθηκε ειδοποίηση.")
+        } else if (!motionIsActive && motionWasActive) {
+            onStatus("Η κίνηση σταμάτησε.")
+        }
+        motionWasActive = motionIsActive
+    }
+}
+
 private fun containsActiveMotionEvent(xml: String): Boolean {
     val messages = Regex(
         "<(?:\\w+:)?NotificationMessage\\b[^>]*>(.*?)</(?:\\w+:)?NotificationMessage>",
@@ -823,15 +849,8 @@ private fun showMotionNotification(context: Context, camera: CameraEntry) {
       motionMonitorJob=exportScope.launch {
        monitoringMotion=true
        try {
-        val subscription=createOnvifPullPointSubscription(camera)
-        motionMonitorMessage="Ενεργή παρακολούθηση ONVIF συμβάντων…"
-        while(isActive) {
-         val events=pullOnvifMessages(camera,subscription)
-         if(containsActiveMotionEvent(events)) {
-          showMotionNotification(appContext,camera)
-          motionMonitorMessage="Εντοπίστηκε κίνηση · στάλθηκε ειδοποίηση."
-         }
-        }
+        monitorOnvifMotion(camera,appContext) { status -> motionMonitorMessage=status }
+
        } catch(e:Exception) {
         motionMonitorMessage="Η παρακολούθηση σταμάτησε: ${e.message ?: "Σφάλμα ONVIF"}"
        } finally {
@@ -856,15 +875,8 @@ private fun showMotionNotification(context: Context, camera: CameraEntry) {
        motionMonitorJob=exportScope.launch {
         monitoringMotion=true
         try {
-         val subscription=createOnvifPullPointSubscription(camera)
-         motionMonitorMessage="Ενεργή παρακολούθηση ONVIF συμβάντων…"
-         while(isActive) {
-          val events=pullOnvifMessages(camera,subscription)
-          if(containsActiveMotionEvent(events)) {
-           showMotionNotification(appContext,camera)
-           motionMonitorMessage="Εντοπίστηκε κίνηση · στάλθηκε ειδοποίηση."
-          }
-         }
+        monitorOnvifMotion(camera,appContext) { status -> motionMonitorMessage=status }
+
         } catch(e:Exception) {
          motionMonitorMessage="Η παρακολούθηση σταμάτησε: ${e.message ?: "Σφάλμα ONVIF"}"
         } finally {
