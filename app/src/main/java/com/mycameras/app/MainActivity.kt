@@ -258,6 +258,13 @@ private fun recordingsDirectory(context: Context): File {
 @Composable private fun LiveCameraScreen(camera:CameraEntry, snapshotFolder:String?){
  var error by remember{mutableStateOf("")}
  var connectionStatus by remember{mutableStateOf("Αναμονή σύνδεσης")}
+ var isRecording by remember(camera.id){mutableStateOf(false)}
+ var recordingMessage by remember(camera.id){mutableStateOf("")}
+ var showRecordings by remember{mutableStateOf(false)}
+ var recordings by remember(camera.id){mutableStateOf(recordingsDirectory(LocalContext.current).listFiles()?.filter{it.isFile && it.extension.equals("ts",true)}?.sortedByDescending{it.lastModified()}.orEmpty())}
+ var activeRecorder by remember(camera.id){mutableStateOf<CameraRecorder?>(null)}
+ var playbackFile by remember{mutableStateOf<File?>(null)}
+ DisposableEffect(camera.id) { onDispose { runCatching { activeRecorder?.stop(); activeRecorder?.release() }; activeRecorder=null } }
  var retryAttempt by remember{mutableIntStateOf(0)}
  var surfaceView by remember{mutableStateOf<SurfaceView?>(null)}
  val appContext=LocalContext.current
@@ -282,6 +289,36 @@ private fun recordingsDirectory(context: Context): File {
    AndroidView(factory={ctx->PlayerView(ctx).apply{this.player=player;useController=true;surfaceView=videoSurfaceView as? SurfaceView}},update={view->view.player=player;surfaceView=view.videoSurfaceView as? SurfaceView},modifier=Modifier.fillMaxWidth().aspectRatio(16f/9f))
    OutlinedButton(onClick={captureCameraFrame(appContext,surfaceView,snapshotFolder)},enabled=surfaceView!=null&&player.isPlaying,modifier=Modifier.fillMaxWidth()){
     Icon(Icons.Default.PhotoCamera,null);Spacer(Modifier.width(8.dp));Text("Λήψη στιγμιότυπου")
+   }
+   if(camera.streamUrl.startsWith("rtsp://",true)) {
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+     Button(onClick={
+      if(!isRecording) {
+       runCatching {
+        val folder=recordingsDirectory(appContext)
+        val output=File(folder,"REC-${System.currentTimeMillis()}.ts")
+        val recorder=CameraRecorder(appContext,camera.streamUrl,camera.username,camera.password)
+        recorder.start(output)
+        activeRecorder=recorder
+        isRecording=true
+        recordingMessage="Η εγγραφή ξεκίνησε. Η κάμερα πρέπει να επιτρέπει δεύτερη σύνδεση RTSP."
+       }.onFailure { recordingMessage="Αποτυχία έναρξης εγγραφής: ${it.message}" }
+      } else {
+       runCatching { activeRecorder?.stop(); activeRecorder?.release() }
+       activeRecorder=null
+       isRecording=false
+       recordings=recordingsDirectory(appContext).listFiles()?.filter{it.isFile && it.extension.equals("ts",true)}?.sortedByDescending{it.lastModified()}.orEmpty()
+       recordingMessage="Η εγγραφή σταμάτησε. Έλεγξε το αρχείο στη λίστα βίντεο."
+      }
+     },modifier=Modifier.weight(1f),colors=if(isRecording) ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.error) else ButtonDefaults.buttonColors()) {
+      Icon(if(isRecording) Icons.Default.Stop else Icons.Default.FiberManualRecord,null)
+      Spacer(Modifier.width(6.dp));Text(if(isRecording)"STOP REC" else "REC")
+     }
+     OutlinedButton(onClick={recordings=recordingsDirectory(appContext).listFiles()?.filter{it.isFile && it.extension.equals("ts",true)}?.sortedByDescending{it.lastModified()}.orEmpty();showRecordings=true},modifier=Modifier.weight(1f)) {
+      Icon(Icons.Default.VideoLibrary,null);Spacer(Modifier.width(6.dp));Text("Βίντεο")
+     }
+    }
+    if(recordingMessage.isNotBlank()) Text(recordingMessage,style=MaterialTheme.typography.bodySmall,color=if(recordingMessage.startsWith("Αποτυχία"))MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary)
    }
    if(camera.protocol=="ONVIF" && camera.address.isNotBlank()) {
     var ptzMessage by remember(camera.id){mutableStateOf("Έλεγχος PTZ μέσω ONVIF")}
@@ -317,6 +354,28 @@ private fun recordingsDirectory(context: Context): File {
   if(error.isNotBlank())Text("Σφάλμα: $error",color=MaterialTheme.colorScheme.error)
   Text("Υποστηριζόμενες ροές: RTSP, HTTP/HTTPS, HLS και DASH. RTMP, MJPEG και κλειστά πρωτόκολλα κατασκευαστών δεν υποστηρίζονται ακόμη.",style=MaterialTheme.typography.bodySmall)
  }
+
+  if(showRecordings) AlertDialog(
+   onDismissRequest={showRecordings=false},
+   title={Text("Αποθηκευμένα βίντεο")},
+   text={
+    if(recordings.isEmpty()) Text("Δεν υπάρχουν ακόμη εγγραφές.")
+    else LazyColumn(verticalArrangement=Arrangement.spacedBy(6.dp),modifier=Modifier.heightIn(max=360.dp)) {
+     items(recordings,key={it.absolutePath}) { file ->
+      Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+       Column(Modifier.weight(1f)) {
+        Text(file.name,style=MaterialTheme.typography.bodyMedium)
+        Text("${String.format("%.1f",file.length()/1048576.0)} MB",style=MaterialTheme.typography.labelSmall)
+       }
+       IconButton(onClick={playbackFile=file;showRecordings=false}) { Icon(Icons.Default.PlayArrow,"Αναπαραγωγή") }
+       IconButton(onClick={runCatching{file.delete()}.isSuccess.let{recordings=recordings.filterNot{it==file}}}) { Icon(Icons.Default.Delete,"Διαγραφή") }
+      }
+     }
+    }
+   },
+   confirmButton={TextButton(onClick={showRecordings=false}){Text("Κλείσιμο")}}
+  )
+  playbackFile?.let { file -> RecordingPlaybackDialog(file,onDismiss={playbackFile=null}) }
 }
 
 private fun captureCameraFrame(context:Context,surface:SurfaceView?,treeUri:String?){
