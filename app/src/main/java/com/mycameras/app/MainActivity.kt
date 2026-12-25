@@ -54,6 +54,10 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.SocketTimeoutException
 import java.util.UUID
+import java.security.SecureRandom
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
+import android.util.Base64
 
 
 private fun buildCameraMediaSource(context:Context, rawUrl:String, username:String, password:String):MediaSource? {
@@ -86,6 +90,12 @@ private data class CameraEntry(
 class MainActivity:ComponentActivity(){
  override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);setContent{MyCamerasApp(this)}}
 }
+private fun pinHash(pin:String,salt:ByteArray):String {
+ val spec=PBEKeySpec(pin.toCharArray(),salt,120000,256)
+ val bytes=SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+ spec.clearPassword()
+ return Base64.encodeToString(bytes,Base64.NO_WRAP)
+}
 private fun securePrefs(context:Context)=try {
  val key=MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
  EncryptedSharedPreferences.create(context,"my_cameras_secure",key,EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM)
@@ -105,6 +115,12 @@ private fun securePrefs(context:Context)=try {
  var scanning by remember{mutableStateOf(false)}
  var message by remember{mutableStateOf("Πρόσθεσε κάμερα με RTSP ή αναζήτησε συσκευές ONVIF στο Wi-Fi.")}
  var backupMessage by remember{mutableStateOf("")}
+ var pinSetup by remember{mutableStateOf(false)}
+ var pinEntry by remember{mutableStateOf("")}
+ var pinError by remember{mutableStateOf("")}
+ var unlocked by remember{mutableStateOf(prefs.getString("pin_hash",null)==null)}
+ var newPin by remember{mutableStateOf("")}
+ var confirmPin by remember{mutableStateOf("")}
  val exportBackup=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->if(uri!=null){runCatching{context.contentResolver.openOutputStream(uri)?.use{out->out.write(JSONObject().put("format","my-cameras-backup-v1").put("cameras",JSONArray(prefs.getString("cameras","[]")?:"[]")).put("dark",dark).toString(2).toByteArray(Charsets.UTF_8))};backupMessage="Το αντίγραφο ασφαλείας αποθηκεύτηκε."}.onFailure{backupMessage="Αποτυχία αποθήκευσης: ${it.message}"}}}
  val importBackup=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null){runCatching{val raw=context.contentResolver.openInputStream(uri)!!.bufferedReader().use{it.readText()};val obj=JSONObject(raw);require(obj.optString("format")=="my-cameras-backup-v1"){"Μη έγκυρο αρχείο MY CAMERAS"};val array=obj.getJSONArray("cameras");val restored=loadCameras(array.toString());prefs.edit().putString("cameras",saveCameras(restored)).putBoolean("dark",obj.optBoolean("dark",true)).apply();cameras=restored;dark=obj.optBoolean("dark",true);backupMessage="Η επαναφορά ολοκληρώθηκε. Κάμερες: ${restored.size}"}.onFailure{backupMessage="Αποτυχία επαναφοράς: ${it.message}"}}}
  val scope= rememberCoroutineScope()
@@ -116,6 +132,10 @@ private fun securePrefs(context:Context)=try {
     tab==1 -> Column(Modifier.padding(pad).fillMaxSize().padding(16.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
       Text("Ρυθμίσεις",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
       Card { Row(Modifier.fillMaxWidth().padding(16.dp),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Σκούρο θέμα");Text("Αλλαγή εμφάνισης",style=MaterialTheme.typography.bodySmall)};Switch(dark,{dark=it;prefs.edit().putBoolean("dark",it).apply()})} }
+      Text("Ασφάλεια εφαρμογής",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+      OutlinedButton(onClick={pinSetup=true;newPin="";confirmPin=""},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Lock,null);Spacer(Modifier.width(8.dp));Text(if(prefs.getString("pin_hash",null)==null)"Ορισμός PIN" else "Αλλαγή PIN")}
+      if(prefs.getString("pin_hash",null)!=null) TextButton(onClick={prefs.edit().remove("pin_hash").remove("pin_salt").apply()}){Text("Απενεργοποίηση PIN")}
+      Text("Το PIN προστατεύει το άνοιγμα της εφαρμογής σε αυτή τη συσκευή.",style=MaterialTheme.typography.bodySmall) 
       Text("Αντίγραφο ασφαλείας",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
       Text("Το αντίγραφο περιλαμβάνει τις διευθύνσεις και τα στοιχεία σύνδεσης των καμερών. Το αρχείο JSON δεν είναι κρυπτογραφημένο· φύλαξέ το σε ασφαλές σημείο και μην το στείλεις σε άλλους.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
       OutlinedButton(onClick={exportBackup.launch("MY-CAMERAS-backup.json")},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Save,null);Spacer(Modifier.width(8.dp));Text("Δημιουργία αντιγράφου ασφαλείας")}
@@ -123,7 +143,7 @@ private fun securePrefs(context:Context)=try {
       if(backupMessage.isNotBlank())Text(backupMessage,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.secondary)
       Text("Ασφάλεια: τα στοιχεία σύνδεσης αποθηκεύονται τοπικά σε κρυπτογραφημένες προτιμήσεις Android (με εφεδρική αποθήκευση αν η συσκευή δεν υποστηρίζει την κρυπτογράφηση).",style=MaterialTheme.typography.bodyMedium)
       Text("Η πρόσβαση εκτός σπιτιού, ειδοποιήσεις κίνησης και PTZ απαιτούν έλεγχο συμβατότητας ανά μοντέλο κάμερας.",style=MaterialTheme.typography.bodySmall)
-      Text("MY CAMERAS · 0.5.0",style=MaterialTheme.typography.labelSmall)
+      Text("MY CAMERAS · 0.5.2",style=MaterialTheme.typography.labelSmall)
     }
     multiView -> MultiCameraScreen(cameras.take(4))
     selected!=null -> LiveCameraScreen(selected!!)
@@ -143,6 +163,7 @@ private fun securePrefs(context:Context)=try {
     }
    }
   }
+  if(pinSetup) AlertDialog(onDismissRequest={pinSetup=false},title={Text("Ρύθμιση PIN")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){OutlinedTextField(newPin,{newPin=it.filter(Char::isDigit).take(8)},label={Text("Νέο PIN (4–8 ψηφία)")},singleLine=true,visualTransformation=PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword));OutlinedTextField(confirmPin,{confirmPin=it.filter(Char::isDigit).take(8)},label={Text("Επιβεβαίωση PIN")},singleLine=true,visualTransformation=PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword))}},confirmButton={TextButton(onClick={if(newPin.length<4||newPin!=confirmPin){pinError="Το PIN πρέπει να έχει 4–8 ίδια ψηφία και στις δύο καταχωρίσεις."}else{val salt=ByteArray(16).also{SecureRandom().nextBytes(it)};prefs.edit().putString("pin_salt",Base64.encodeToString(salt,Base64.NO_WRAP)).putString("pin_hash",pinHash(newPin,salt)).apply();pinSetup=false;pinError=""}}){Text("Αποθήκευση")}},dismissButton={TextButton(onClick={pinSetup=false}){Text("Άκυρο")}})
   if(showAdd) AddCameraDialog(onDismiss={showAdd=false}){c->cameras=cameras+c;prefs.edit().putString("cameras",saveCameras(cameras)).apply();showAdd=false}
   editing?.let { old -> AddCameraDialog(initial=old,onDismiss={editing=null}){updated->cameras=cameras.map{if(it.id==old.id)updated else it};prefs.edit().putString("cameras",saveCameras(cameras)).apply();editing=null} }
  }
