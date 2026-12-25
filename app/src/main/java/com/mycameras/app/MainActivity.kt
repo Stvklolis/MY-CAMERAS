@@ -871,7 +871,24 @@ private fun showMotionNotification(context: Context, camera: CameraEntry) {
  var activeRecorder by remember(camera.id){mutableStateOf<CameraRecorder?>(null)}
  var activeRecordingFile by remember(camera.id){mutableStateOf<File?>(null)}
  var playbackFile by remember{mutableStateOf<File?>(null)}
- DisposableEffect(camera.id) { onDispose { runCatching { activeRecorder?.stop(); activeRecorder?.release() }; activeRecorder=null } }
+ DisposableEffect(camera.id) {
+  onDispose {
+   val recorder = activeRecorder
+   val recordingFile = activeRecordingFile
+   runCatching {
+    recorder?.stop()
+    recorder?.release()
+    if (recordingFile != null && recordingFile.isFile && recordingFile.length() > 0L) {
+     exportRecordingToFolder(appContext, recordingFile, snapshotFolder)
+     cleanupOldRecordings(appContext, retentionDays, maxStorageGb)
+    } else {
+     recordingFile?.delete()
+    }
+   }
+   activeRecorder = null
+   activeRecordingFile = null
+  }
+ }
  var retryAttempt by remember{mutableIntStateOf(0)}
  var surfaceView by remember{mutableStateOf<SurfaceView?>(null)}
  val player= remember(camera.id){
