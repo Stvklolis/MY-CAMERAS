@@ -538,11 +538,42 @@ private fun captureCameraFrame(context:Context,surface:SurfaceView?,treeUri:Stri
 }
 
 
+private fun xmlEscape(value: String): String = value
+    .replace("&", "&amp;")
+    .replace("<", "&lt;")
+    .replace(">", "&gt;")
+    .replace("\"", "&quot;")
+    .replace("'", "&apos;")
+
+private fun onvifSecurityHeader(camera: CameraEntry): String {
+    if (camera.username.isBlank()) return ""
+    val nonce = ByteArray(16).also { SecureRandom().nextBytes(it) }
+    val created = java.time.Instant.now().toString()
+    val digestInput = nonce + created.toByteArray(Charsets.UTF_8) + camera.password.toByteArray(Charsets.UTF_8)
+    val digest = java.security.MessageDigest.getInstance("SHA-1").digest(digestInput)
+    val nonceBase64 = Base64.encodeToString(nonce, Base64.NO_WRAP)
+    val digestBase64 = Base64.encodeToString(digest, Base64.NO_WRAP)
+    return """
+        <s:Header>
+          <wsse:Security s:mustUnderstand="1"
+            xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd"
+            xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd">
+            <wsse:UsernameToken>
+              <wsse:Username>${xmlEscape(camera.username)}</wsse:Username>
+              <wsse:Password Type="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordDigest">${digestBase64}</wsse:Password>
+              <wsse:Nonce EncodingType="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-soap-message-security-1.0#Base64Binary">${nonceBase64}</wsse:Nonce>
+              <wsu:Created>${created}</wsu:Created>
+            </wsse:UsernameToken>
+          </wsse:Security>
+        </s:Header>
+    """.trimIndent()
+}
+
 private suspend fun resolveOnvifStream(camera:CameraEntry):String = withContext(Dispatchers.IO) {
  val endpoint=camera.address.trim()
  require(endpoint.startsWith("http://") || endpoint.startsWith("https://")) { "Δεν υπάρχει έγκυρο ONVIF service URL." }
  fun request(url:String, action:String, body:String):String {
-  val envelope="<?xml version=\"1.0\" encoding=\"UTF-8\"?><s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\" xmlns:tds=\"http://www.onvif.org/ver10/device/wsdl\" xmlns:trt=\"http://www.onvif.org/ver10/media/wsdl\" xmlns:tt=\"http://www.onvif.org/ver10/schema\"><s:Body>"+body+"</s:Body></s:Envelope>"
+  val envelope="<?xml version=\"1.0\" encoding=\"UTF-8\"?><s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\" xmlns:tds=\"http://www.onvif.org/ver10/device/wsdl\" xmlns:trt=\"http://www.onvif.org/ver10/media/wsdl\" xmlns:tt=\"http://www.onvif.org/ver10/schema\">"+onvifSecurityHeader(camera)+"<s:Body>"+body+"</s:Body></s:Envelope>"
   val c=java.net.URL(url).openConnection() as java.net.HttpURLConnection
   try {
    c.requestMethod="POST"; c.connectTimeout=5000; c.readTimeout=7000; c.doOutput=true
@@ -569,7 +600,7 @@ private suspend fun sendOnvifPtz(camera:CameraEntry, pan:Float, tilt:Float, zoom
  val endpoint=camera.address.trim()
  require(endpoint.startsWith("http://") || endpoint.startsWith("https://")) { "Δεν υπάρχει ONVIF service URL." }
  fun soap(url:String, action:String, body:String):String {
-  val envelope="<?xml version=\"1.0\" encoding=\"UTF-8\"?><s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\" xmlns:tds=\"http://www.onvif.org/ver10/device/wsdl\" xmlns:trt=\"http://www.onvif.org/ver10/media/wsdl\" xmlns:tptz=\"http://www.onvif.org/ver20/ptz/wsdl\" xmlns:tt=\"http://www.onvif.org/ver10/schema\"><s:Body>"+body+"</s:Body></s:Envelope>"
+  val envelope="<?xml version=\"1.0\" encoding=\"UTF-8\"?><s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\" xmlns:tds=\"http://www.onvif.org/ver10/device/wsdl\" xmlns:trt=\"http://www.onvif.org/ver10/media/wsdl\" xmlns:tptz=\"http://www.onvif.org/ver20/ptz/wsdl\" xmlns:tt=\"http://www.onvif.org/ver10/schema\">"+onvifSecurityHeader(camera)+"<s:Body>"+body+"</s:Body></s:Envelope>"
   val connection=java.net.URL(url).openConnection() as java.net.HttpURLConnection
   try {
    connection.requestMethod="POST";connection.connectTimeout=5000;connection.readTimeout=7000;connection.doOutput=true
