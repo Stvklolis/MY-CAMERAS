@@ -102,6 +102,17 @@ private fun pinHash(pin:String,salt:ByteArray):String {
  spec.clearPassword()
  return Base64.encodeToString(bytes,Base64.NO_WRAP)
 }
+
+private fun verifyPin(pin: String, saltBase64: String?, expectedHash: String?): Boolean {
+    if (saltBase64.isNullOrBlank() || expectedHash.isNullOrBlank()) return false
+    return runCatching {
+        val salt = Base64.decode(saltBase64, Base64.NO_WRAP)
+        val actual = Base64.decode(pinHash(pin, salt), Base64.NO_WRAP)
+        val expected = Base64.decode(expectedHash, Base64.NO_WRAP)
+        java.security.MessageDigest.isEqual(actual, expected)
+    }.getOrDefault(false)
+}
+
 private fun securePrefs(context:Context)=try {
  val key=MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
  EncryptedSharedPreferences.create(context,"my_cameras_secure",key,EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM)
@@ -142,7 +153,7 @@ private fun securePrefs(context:Context)=try {
       Card { Row(Modifier.fillMaxWidth().padding(16.dp),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Σκούρο θέμα");Text("Αλλαγή εμφάνισης",style=MaterialTheme.typography.bodySmall)};Switch(dark,{dark=it;prefs.edit().putBoolean("dark",it).apply()})} }
       Text("Ασφάλεια εφαρμογής",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
       OutlinedButton(onClick={pinSetup=true;newPin="";confirmPin=""},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Lock,null);Spacer(Modifier.width(8.dp));Text(if(prefs.getString("pin_hash",null)==null)"Ορισμός PIN" else "Αλλαγή PIN")}
-      if(prefs.getString("pin_hash",null)!=null) TextButton(onClick={prefs.edit().remove("pin_hash").remove("pin_salt").apply()}){Text("Απενεργοποίηση PIN")}
+      if(prefs.getString("pin_hash",null)!=null) TextButton(onClick={prefs.edit().remove("pin_hash").remove("pin_salt").apply();unlocked=true}){Text("Απενεργοποίηση PIN")}
       Text("Το PIN προστατεύει το άνοιγμα της εφαρμογής σε αυτή τη συσκευή.",style=MaterialTheme.typography.bodySmall) 
       Text("Αποθήκευση αρχείων",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
       Text(if(snapshotFolder==null)"Στιγμιότυπα και εγγραφές αποθηκεύονται αρχικά στον χώρο της εφαρμογής. Επίλεξε φάκελο για εξαγωγή στην SD." else "Οι εγγραφές και τα στιγμιότυπα αντιγράφονται στον επιλεγμένο φάκελο μετά την αποθήκευση.",style=MaterialTheme.typography.bodySmall)
@@ -175,6 +186,19 @@ private fun securePrefs(context:Context)=try {
     }
    }
   }
+  if(!unlocked) AlertDialog(
+   onDismissRequest={},
+   title={Text("Κλείδωμα εφαρμογής")},
+   text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+    Text("Πληκτρολόγησε το PIN για να συνεχίσεις.")
+    OutlinedTextField(pinEntry,{pinEntry=it.filter(Char::isDigit).take(8)},label={Text("PIN")},singleLine=true,visualTransformation=PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword))
+    if(pinError.isNotBlank()) Text(pinError,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+   }},
+   confirmButton={TextButton(onClick={
+    val valid=verifyPin(pinEntry,prefs.getString("pin_salt",null),prefs.getString("pin_hash",null))
+    if(valid){unlocked=true;pinEntry="";pinError=""}else{pinError="Λάθος PIN.";pinEntry=""}
+   }){Text("Ξεκλείδωμα")}}
+  )
   if(pinSetup) AlertDialog(onDismissRequest={pinSetup=false},title={Text("Ρύθμιση PIN")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){OutlinedTextField(newPin,{newPin=it.filter(Char::isDigit).take(8)},label={Text("Νέο PIN (4–8 ψηφία)")},singleLine=true,visualTransformation=PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword));OutlinedTextField(confirmPin,{confirmPin=it.filter(Char::isDigit).take(8)},label={Text("Επιβεβαίωση PIN")},singleLine=true,visualTransformation=PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword))}},confirmButton={TextButton(onClick={if(newPin.length<4||newPin!=confirmPin){pinError="Το PIN πρέπει να έχει 4–8 ίδια ψηφία και στις δύο καταχωρίσεις."}else{val salt=ByteArray(16).also{SecureRandom().nextBytes(it)};prefs.edit().putString("pin_salt",Base64.encodeToString(salt,Base64.NO_WRAP)).putString("pin_hash",pinHash(newPin,salt)).apply();pinSetup=false;pinError=""}}){Text("Αποθήκευση")}},dismissButton={TextButton(onClick={pinSetup=false}){Text("Άκυρο")}})
   if(showAdd) AddCameraDialog(onDismiss={showAdd=false}){c->cameras=cameras+c;prefs.edit().putString("cameras",saveCameras(cameras)).apply();showAdd=false}
   editing?.let { old -> AddCameraDialog(initial=old,onDismiss={editing=null}){updated->cameras=cameras.map{if(it.id==old.id)updated else it};prefs.edit().putString("cameras",saveCameras(cameras)).apply();editing=null} }
