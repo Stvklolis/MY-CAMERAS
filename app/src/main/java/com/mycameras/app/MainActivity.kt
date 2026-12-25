@@ -464,18 +464,18 @@ private suspend fun testCameraConnection(camera: CameraEntry): String = withCont
             val writer = socket.getOutputStream().bufferedWriter(Charsets.US_ASCII)
             val reader = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
             val requestUri = rawUrl.substringBefore("#")
-            writer.write("OPTIONS $requestUri RTSP/1.0\\r\\nCSeq: 1\\r\\nUser-Agent: MY-CAMERAS\\r\\n")
+            writer.write("OPTIONS $requestUri RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: MY-CAMERAS\r\n")
             if (camera.username.isNotBlank()) {
                 val credentials = Base64.encodeToString(
                     "${camera.username}:${camera.password}".toByteArray(Charsets.UTF_8),
                     Base64.NO_WRAP
                 )
-                writer.write("Authorization: Basic $credentials\\r\\n")
+                writer.write("Authorization: Basic $credentials\r\n")
             }
-            writer.write("\\r\\n")
+            writer.write("\r\n")
             writer.flush()
             val statusLine = reader.readLine().orEmpty()
-            val statusCode = Regex("RTSP/\\\\d\\\\.\\\\d\\\\s+(\\\\d{3})").find(statusLine)?.groupValues?.get(1)?.toIntOrNull()
+            val statusCode = Regex("RTSP/\\d\\.\\d\\s+(\\d{3})").find(statusLine)?.groupValues?.get(1)?.toIntOrNull()
                 ?: error("Η κάμερα απάντησε με μη αναγνωρίσιμη απόκριση.")
             when (statusCode) {
                 in 200..299 -> "Επιτυχία: η κάμερα απάντησε μέσω RTSP (HTTP-like status $statusCode). Τα στοιχεία σύνδεσης έγιναν δεκτά για το OPTIONS."
