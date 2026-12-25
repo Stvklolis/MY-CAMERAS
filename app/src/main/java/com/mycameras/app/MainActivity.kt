@@ -1,6 +1,12 @@
 package com.mycameras.app
 
 import android.content.Context
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.pm.PackageManager
+import android.os.Build
 import android.graphics.Bitmap
 import android.os.Environment
 import android.os.Handler
@@ -47,6 +53,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.DatagramPacket
@@ -597,6 +605,118 @@ private suspend fun checkOnvifMotionSupport(camera: CameraEntry): String = withC
     }
 }
 
+
+private data class OnvifPullPointSubscription(val address: String)
+
+private suspend fun onvifSoapRequest(camera: CameraEntry, endpoint: String, action: String, body: String): String =
+    withContext(Dispatchers.IO) {
+        val envelope = """<?xml version="1.0" encoding="UTF-8"?>
+            <s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"
+              xmlns:tev="http://www.onvif.org/ver10/events/wsdl"
+              xmlns:tds="http://www.onvif.org/ver10/device/wsdl">
+              \${onvifSecurityHeader(camera)}
+              <s:Body>$body</s:Body>
+            </s:Envelope>""".trimIndent()
+        val connection = java.net.URL(endpoint).openConnection() as java.net.HttpURLConnection
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 7000
+            connection.readTimeout = 22000
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/soap+xml; charset=utf-8; action=\\"$action\\"")
+            if (camera.username.isNotBlank()) {
+                val credentials = Base64.encodeToString(
+                    "\${camera.username}:\${camera.password}".toByteArray(Charsets.UTF_8),
+                    Base64.NO_WRAP
+                )
+                connection.setRequestProperty("Authorization", "Basic $credentials")
+            }
+            connection.outputStream.use { it.write(envelope.toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            val response = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            check(code in 200..299) { "ONVIF HTTP $code: \${response.take(220)}" }
+            response
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+private suspend fun createOnvifPullPointSubscription(camera: CameraEntry): OnvifPullPointSubscription {
+    val capabilities = onvifSoapRequest(
+        camera, camera.address.trim(),
+        "http://www.onvif.org/ver10/device/wsdl/GetCapabilities",
+        "<tds:GetCapabilities><tds:Category>All</tds:Category></tds:GetCapabilities>"
+    )
+    val eventsBlock = Regex(
+        "<(?:\\\\w+:)?Events\\\\b[^>]*>(.*?)</(?:\\\\w+:)?Events>",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    ).find(capabilities)?.groupValues?.get(1) ?: error("Η κάμερα δεν δηλώνει ONVIF Events.")
+    val eventsEndpoint = Regex(
+        "<(?:\\\\w+:)?XAddr[^>]*>(.*?)</(?:\\\\w+:)?XAddr>", RegexOption.IGNORE_CASE
+    ).find(eventsBlock)?.groupValues?.get(1)?.trim() ?: error("Δεν βρέθηκε διεύθυνση ONVIF Events.")
+    val response = onvifSoapRequest(
+        camera, eventsEndpoint,
+        "http://www.onvif.org/ver10/events/wsdl/CreatePullPointSubscription",
+        "<tev:CreatePullPointSubscription><tev:InitialTerminationTime>PT5M</tev:InitialTerminationTime></tev:CreatePullPointSubscription>"
+    )
+    val reference = Regex(
+        "<(?:\\\\w+:)?SubscriptionReference\\\\b[^>]*>(.*?)</(?:\\\\w+:)?SubscriptionReference>",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    ).find(response)?.groupValues?.get(1) ?: error("Η κάμερα δεν επέστρεψε PullPoint subscription.")
+    val address = Regex(
+        "<(?:\\\\w+:)?Address[^>]*>(.*?)</(?:\\\\w+:)?Address>", RegexOption.IGNORE_CASE
+    ).find(reference)?.groupValues?.get(1)?.trim() ?: error("Δεν βρέθηκε διεύθυνση PullPoint.")
+    OnvifPullPointSubscription(address)
+}
+
+private suspend fun pullOnvifMessages(camera: CameraEntry, subscription: OnvifPullPointSubscription): String =
+    onvifSoapRequest(
+        camera, subscription.address,
+        "http://www.onvif.org/ver10/events/wsdl/PullPointSubscription/PullMessages",
+        "<tev:PullMessages><tev:Timeout>PT15S</tev:Timeout><tev:MessageLimit>10</tev:MessageLimit></tev:PullMessages>"
+    )
+
+private fun containsActiveMotionEvent(xml: String): Boolean {
+    val messages = Regex(
+        "<(?:\\\\w+:)?NotificationMessage\\\\b[^>]*>(.*?)</(?:\\\\w+:)?NotificationMessage>",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    ).findAll(xml).map { it.groupValues[1] }
+    return messages.any { message ->
+        val motionTopic = Regex("Motion|CellMotion|IsMotion", RegexOption.IGNORE_CASE).containsMatchIn(message)
+        val activeValue = Regex("""(?:Value\\\\s*=\\\\s*["']true["']|>\\\\s*true\\\\s*<)""", RegexOption.IGNORE_CASE)
+            .containsMatchIn(message)
+        motionTopic && activeValue
+    }
+}
+
+private fun showMotionNotification(context: Context, camera: CameraEntry) {
+    val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    val channelId = "camera_motion_events"
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        manager.createNotificationChannel(
+            NotificationChannel(channelId, "Ανίχνευση κίνησης", NotificationManager.IMPORTANCE_HIGH)
+        )
+    }
+    if (Build.VERSION.SDK_INT >= 33 &&
+        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+    ) return
+    val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        Notification.Builder(context, channelId)
+    } else {
+        @Suppress("DEPRECATION")
+        Notification.Builder(context)
+    }
+    manager.notify(
+        camera.id.hashCode() and 0x7fffffff,
+        builder.setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Κίνηση: \${camera.name}")
+            .setContentText("Η κάμερα ανέφερε συμβάν κίνησης.")
+            .setAutoCancel(true)
+            .build()
+    )
+}
+
 @Composable private fun LiveCameraScreen(camera:CameraEntry, snapshotFolder:String?){
  var error by remember{mutableStateOf("")}
  var connectionStatus by remember{mutableStateOf("Αναμονή σύνδεσης")}
@@ -698,6 +818,75 @@ private suspend fun checkOnvifMotionSupport(camera: CameraEntry): String = withC
    if(camera.protocol=="ONVIF" && camera.address.isNotBlank()) {
     var motionCheckMessage by remember(camera.id){mutableStateOf("")}
     var checkingMotion by remember(camera.id){mutableStateOf(false)}
+    var monitoringMotion by remember(camera.id){mutableStateOf(false)}
+    var motionMonitorMessage by remember(camera.id){mutableStateOf("Η παρακολούθηση είναι απενεργοποιημένη.")}
+    var motionMonitorJob by remember(camera.id){mutableStateOf<Job?>(null)}
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+     ActivityResultContracts.RequestPermission()
+    ) { granted ->
+     if(granted) {
+      motionMonitorJob=exportScope.launch {
+       monitoringMotion=true
+       try {
+        val subscription=createOnvifPullPointSubscription(camera)
+        motionMonitorMessage="Ενεργή παρακολούθηση ONVIF συμβάντων…"
+        while(isActive) {
+         val events=pullOnvifMessages(camera,subscription)
+         if(containsActiveMotionEvent(events)) {
+          showMotionNotification(appContext,camera)
+          motionMonitorMessage="Εντοπίστηκε κίνηση · στάλθηκε ειδοποίηση."
+         }
+        }
+       } catch(e:Exception) {
+        motionMonitorMessage="Η παρακολούθηση σταμάτησε: \${e.message ?: "Σφάλμα ONVIF"}"
+       } finally {
+        monitoringMotion=false
+        motionMonitorJob=null
+       }
+      }
+     } else motionMonitorMessage="Δεν δόθηκε άδεια ειδοποιήσεων Android."
+    }
+    DisposableEffect(camera.id) { onDispose { motionMonitorJob?.cancel() } }
+    OutlinedButton(
+     onClick={
+      if(monitoringMotion) {
+       motionMonitorJob?.cancel()
+       motionMonitorJob=null
+       monitoringMotion=false
+       motionMonitorMessage="Η παρακολούθηση σταμάτησε."
+      } else if(Build.VERSION.SDK_INT>=33 &&
+       appContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) {
+       notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+      } else {
+       motionMonitorJob=exportScope.launch {
+        monitoringMotion=true
+        try {
+         val subscription=createOnvifPullPointSubscription(camera)
+         motionMonitorMessage="Ενεργή παρακολούθηση ONVIF συμβάντων…"
+         while(isActive) {
+          val events=pullOnvifMessages(camera,subscription)
+          if(containsActiveMotionEvent(events)) {
+           showMotionNotification(appContext,camera)
+           motionMonitorMessage="Εντοπίστηκε κίνηση · στάλθηκε ειδοποίηση."
+          }
+         }
+        } catch(e:Exception) {
+         motionMonitorMessage="Η παρακολούθηση σταμάτησε: \${e.message ?: "Σφάλμα ONVIF"}"
+        } finally {
+         monitoringMotion=false
+         motionMonitorJob=null
+        }
+       }
+      }
+     },
+     enabled=monitoringMotion || !checkingMotion,
+     modifier=Modifier.fillMaxWidth()
+    ) {
+     Icon(if(monitoringMotion) Icons.Default.Stop else Icons.Default.NotificationsActive,null)
+     Spacer(Modifier.width(8.dp))
+     Text(if(monitoringMotion) "Διακοπή παρακολούθησης" else "Έναρξη ειδοποιήσεων κίνησης")
+    }
+    Text(motionMonitorMessage,style=MaterialTheme.typography.bodySmall)
     OutlinedButton(
      onClick={
       checkingMotion=true
