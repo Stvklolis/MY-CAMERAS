@@ -37,6 +37,9 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.common.MimeTypes
 import androidx.media3.ui.PlayerView
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
@@ -51,6 +54,31 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.SocketTimeoutException
 import java.util.UUID
+
+
+private fun buildCameraMediaSource(context:Context, rawUrl:String, username:String, password:String):MediaSource? {
+ val raw=rawUrl.trim()
+ if(raw.isBlank()) return null
+ val uri=if(username.isNotBlank()&&!raw.contains("@")&&raw.startsWith("rtsp://")) {
+  val rest=raw.removePrefix("rtsp://")
+  Uri.parse("rtsp://${Uri.encode(username)}:${Uri.encode(password)}@${rest}")
+ } else Uri.parse(raw)
+ return when {
+  raw.startsWith("rtsp://",true) -> RtspMediaSource.Factory().setForceUseRtpTcp(true).createMediaSource(MediaItem.fromUri(uri))
+  raw.startsWith("rtmp://",true) -> androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(androidx.media3.rtmp.RtmpDataSource.Factory()).createMediaSource(MediaItem.fromUri(uri))
+  raw.startsWith("http://",true)||raw.startsWith("https://",true) -> {
+   val request=DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
+   if(username.isNotBlank()) request.setDefaultRequestProperties(mapOf("Authorization" to "Basic " + android.util.Base64.encodeToString("$username:$password".toByteArray(),android.util.Base64.NO_WRAP)))
+   val item=when {
+    raw.substringBefore("?").endsWith(".m3u8",true) -> MediaItem.Builder().setUri(uri).setMimeType(MimeTypes.APPLICATION_M3U8).build()
+    raw.substringBefore("?").endsWith(".mpd",true) -> MediaItem.Builder().setUri(uri).setMimeType(MimeTypes.APPLICATION_MPD).build()
+    else -> MediaItem.fromUri(uri)
+   }
+   androidx.media3.exoplayer.source.DefaultMediaSourceFactory(context).setDataSourceFactory(request).createMediaSource(item)
+  }
+  else -> null
+ }
+}
 
 private data class CameraEntry(
  val id:String=UUID.randomUUID().toString(), val name:String, val host:String, val port:String,
@@ -96,13 +124,13 @@ private fun securePrefs(context:Context)=try {
       if(backupMessage.isNotBlank())Text(backupMessage,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.secondary)
       Text("Ασφάλεια: τα στοιχεία σύνδεσης αποθηκεύονται τοπικά σε κρυπτογραφημένες προτιμήσεις Android (με εφεδρική αποθήκευση αν η συσκευή δεν υποστηρίζει την κρυπτογράφηση).",style=MaterialTheme.typography.bodyMedium)
       Text("Η πρόσβαση εκτός σπιτιού, ειδοποιήσεις κίνησης και PTZ απαιτούν έλεγχο συμβατότητας ανά μοντέλο κάμερας.",style=MaterialTheme.typography.bodySmall)
-      Text("MY CAMERAS · 0.4.0",style=MaterialTheme.typography.labelSmall)
+      Text("MY CAMERAS · 0.5.0",style=MaterialTheme.typography.labelSmall)
     }
     multiView -> MultiCameraScreen(cameras.take(4))
     selected!=null -> LiveCameraScreen(selected!!)
     else -> Column(Modifier.padding(pad).fillMaxSize().padding(16.dp)){
       Text("Οι κάμερές μου",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
-      Text("Ζωντανή προβολή RTSP και αναζήτηση ONVIF.",style=MaterialTheme.typography.bodyMedium)
+      Text("RTSP · RTMP · HTTP/HTTPS · HLS · DASH · ONVIF (αναζήτηση)",style=MaterialTheme.typography.bodyMedium)
       if(cameras.size>=2){ Spacer(Modifier.height(8.dp)); OutlinedButton(onClick={multiView=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.GridView,null);Spacer(Modifier.width(8.dp));Text("Προβολή έως 4 καμερών μαζί")} }
       Spacer(Modifier.height(10.dp))
       Button(onClick={scanning=true;message="Αναζήτηση ONVIF στο τοπικό Wi-Fi…";scope.launch{val r=withContext(Dispatchers.IO){discoverOnvif(context)};discovered=r;scanning=false;message=if(r.isEmpty())"Δεν βρέθηκαν ONVIF συσκευές. Μπορείς να προσθέσεις κάμερα χειροκίνητα." else "Βρέθηκαν ${r.size} συσκευές."}},enabled=!scanning,modifier=Modifier.fillMaxWidth()){
@@ -128,12 +156,7 @@ private fun securePrefs(context:Context)=try {
   cameras.map { camera ->
    ExoPlayer.Builder(context).build().apply {
     if(camera.streamUrl.isNotBlank()) {
-     val raw=camera.streamUrl.trim()
-     val uri=if(camera.username.isNotBlank()&&!raw.contains("@")&&raw.startsWith("rtsp://")) {
-      val rest=raw.removePrefix("rtsp://")
-      Uri.parse("rtsp://${Uri.encode(camera.username)}:${Uri.encode(camera.password)}@${rest}")
-     } else Uri.parse(raw)
-     setMediaSource(RtspMediaSource.Factory().setForceUseRtpTcp(true).createMediaSource(MediaItem.fromUri(uri)))
+     buildCameraMediaSource(context,camera.streamUrl,camera.username,camera.password)?.let{setMediaSource(it)}
      prepare();playWhenReady=true
     }
    }
@@ -191,7 +214,7 @@ private fun securePrefs(context:Context)=try {
    }
   }
   if(error.isNotBlank())Text("Σφάλμα: $error",color=MaterialTheme.colorScheme.error)
-  Text("Η αναπαραγωγή εξαρτάται από το αν η κάμερα παρέχει συμβατή ροή RTSP και σωστά στοιχεία σύνδεσης.",style=MaterialTheme.typography.bodySmall)
+  Text("Υποστηριζόμενες ροές: RTSP, RTMP, HTTP/HTTPS, HLS και DASH. Το MJPEG και τα κλειστά πρωτόκολλα κατασκευαστών χρειάζονται ειδικό χειρισμό και δεν υποστηρίζονται ακόμη.",style=MaterialTheme.typography.bodySmall)
  }
 }
 
@@ -220,7 +243,7 @@ private fun captureCameraFrame(context:Context,surface:SurfaceView?){
   OutlinedTextField(name,{name=it},label={Text("Όνομα κάμερας")},singleLine=true)
   OutlinedTextField(host,{host=it},label={Text("IP ή όνομα συσκευής")},singleLine=true)
   OutlinedTextField(port,{port=it},label={Text("Θύρα RTSP")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))
-  OutlinedTextField(stream,{stream=it},label={Text("Πλήρης διεύθυνση RTSP")},placeholder={Text("rtsp://...")},singleLine=true)
+  OutlinedTextField(stream,{stream=it},label={Text("Διεύθυνση ροής (RTSP / RTMP / HTTP / HLS / DASH)")},placeholder={Text("rtsp://… ή https://…/stream.m3u8")},singleLine=true)
   OutlinedTextField(user,{user=it},label={Text("Όνομα χρήστη (αν υπάρχει)")},singleLine=true)
   OutlinedTextField(pass,{pass=it},label={Text("Κωδικός (αν υπάρχει)")},singleLine=true,visualTransformation=PasswordVisualTransformation())
   Text("Αν δεν γνωρίζεις τη διεύθυνση RTSP, θα χρειαστεί να τη βρούμε από το μοντέλο της κάμερας.",style=MaterialTheme.typography.bodySmall)
