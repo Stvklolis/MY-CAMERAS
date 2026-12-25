@@ -22,6 +22,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.platform.LocalContext
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -99,8 +100,9 @@ private fun securePrefs(context:Context)=try {
 
 @Composable private fun LiveCameraScreen(camera:CameraEntry){
  var error by remember{mutableStateOf("")}
+ val appContext=LocalContext.current
  val player= remember(camera.id){
-  ExoPlayer.Builder(androidx.compose.ui.platform.LocalContext.current).build().apply {
+  ExoPlayer.Builder(appContext).build().apply {
    val raw=camera.streamUrl.trim()
    if(raw.isNotBlank()){
     val uri=if(camera.username.isNotBlank()&&!raw.contains("@")&&raw.startsWith("rtsp://")) {
