@@ -614,7 +614,7 @@ private suspend fun onvifSoapRequest(camera: CameraEntry, endpoint: String, acti
             <s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"
               xmlns:tev="http://www.onvif.org/ver10/events/wsdl"
               xmlns:tds="http://www.onvif.org/ver10/device/wsdl">
-              \${onvifSecurityHeader(camera)}
+              ${onvifSecurityHeader(camera)}
               <s:Body>$body</s:Body>
             </s:Envelope>""".trimIndent()
         val connection = java.net.URL(endpoint).openConnection() as java.net.HttpURLConnection
@@ -623,10 +623,10 @@ private suspend fun onvifSoapRequest(camera: CameraEntry, endpoint: String, acti
             connection.connectTimeout = 7000
             connection.readTimeout = 22000
             connection.doOutput = true
-            connection.setRequestProperty("Content-Type", "application/soap+xml; charset=utf-8; action=\\"$action\\"")
+            connection.setRequestProperty("Content-Type", "application/soap+xml; charset=utf-8; action=\"$action\"")
             if (camera.username.isNotBlank()) {
                 val credentials = Base64.encodeToString(
-                    "\${camera.username}:\${camera.password}".toByteArray(Charsets.UTF_8),
+                    "${camera.username}:${camera.password}".toByteArray(Charsets.UTF_8),
                     Base64.NO_WRAP
                 )
                 connection.setRequestProperty("Authorization", "Basic $credentials")
@@ -635,7 +635,7 @@ private suspend fun onvifSoapRequest(camera: CameraEntry, endpoint: String, acti
             val code = connection.responseCode
             val response = (if (code in 200..299) connection.inputStream else connection.errorStream)
                 ?.bufferedReader()?.use { it.readText() }.orEmpty()
-            check(code in 200..299) { "ONVIF HTTP $code: \${response.take(220)}" }
+            check(code in 200..299) { "ONVIF HTTP $code: ${response.take(220)}" }
             response
         } finally {
             connection.disconnect()
@@ -710,7 +710,7 @@ private fun showMotionNotification(context: Context, camera: CameraEntry) {
     manager.notify(
         camera.id.hashCode() and 0x7fffffff,
         builder.setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("Κίνηση: \${camera.name}")
+            .setContentTitle("Κίνηση: ${camera.name}")
             .setContentText("Η κάμερα ανέφερε συμβάν κίνησης.")
             .setAutoCancel(true)
             .build()
