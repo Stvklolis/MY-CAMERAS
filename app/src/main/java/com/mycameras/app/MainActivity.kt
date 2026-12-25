@@ -447,9 +447,12 @@ private fun cleanupOldRecordings(context: Context, retentionDays: Int, maxStorag
         val limitBytes = maxStorageGb.toLong() * 1024L * 1024L * 1024L
         directory.listFiles()?.filter { it.isFile && it.extension.equals("ts", true) && !File(it.absolutePath + ".keep").exists() }
             ?.sortedBy { it.lastModified() }?.forEach { file ->
-                if (currentBytes > limitBytes && file.delete()) {
-                    currentBytes -= file.length()
-                    deletedCount++
+                if (currentBytes > limitBytes) {
+                    val fileSize = file.length()
+                    if (file.delete()) {
+                        currentBytes -= fileSize
+                        deletedCount++
+                    }
                 }
             }
     }
