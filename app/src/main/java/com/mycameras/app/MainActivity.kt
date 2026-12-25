@@ -649,11 +649,11 @@ private suspend fun createOnvifPullPointSubscription(camera: CameraEntry): Onvif
         "<tds:GetCapabilities><tds:Category>All</tds:Category></tds:GetCapabilities>"
     )
     val eventsBlock = Regex(
-        "<(?:\\\\w+:)?Events\\\\b[^>]*>(.*?)</(?:\\\\w+:)?Events>",
+        "<(?:\\w+:)?Events\\b[^>]*>(.*?)</(?:\\w+:)?Events>",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
     ).find(capabilities)?.groupValues?.get(1) ?: error("Η κάμερα δεν δηλώνει ONVIF Events.")
     val eventsEndpoint = Regex(
-        "<(?:\\\\w+:)?XAddr[^>]*>(.*?)</(?:\\\\w+:)?XAddr>", RegexOption.IGNORE_CASE
+        "<(?:\\w+:)?XAddr[^>]*>(.*?)</(?:\\w+:)?XAddr>", RegexOption.IGNORE_CASE
     ).find(eventsBlock)?.groupValues?.get(1)?.trim() ?: error("Δεν βρέθηκε διεύθυνση ONVIF Events.")
     val response = onvifSoapRequest(
         camera, eventsEndpoint,
@@ -661,11 +661,11 @@ private suspend fun createOnvifPullPointSubscription(camera: CameraEntry): Onvif
         "<tev:CreatePullPointSubscription><tev:InitialTerminationTime>PT5M</tev:InitialTerminationTime></tev:CreatePullPointSubscription>"
     )
     val reference = Regex(
-        "<(?:\\\\w+:)?SubscriptionReference\\\\b[^>]*>(.*?)</(?:\\\\w+:)?SubscriptionReference>",
+        "<(?:\\w+:)?SubscriptionReference\\b[^>]*>(.*?)</(?:\\w+:)?SubscriptionReference>",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
     ).find(response)?.groupValues?.get(1) ?: error("Η κάμερα δεν επέστρεψε PullPoint subscription.")
     val address = Regex(
-        "<(?:\\\\w+:)?Address[^>]*>(.*?)</(?:\\\\w+:)?Address>", RegexOption.IGNORE_CASE
+        "<(?:\\w+:)?Address[^>]*>(.*?)</(?:\\w+:)?Address>", RegexOption.IGNORE_CASE
     ).find(reference)?.groupValues?.get(1)?.trim() ?: error("Δεν βρέθηκε διεύθυνση PullPoint.")
     OnvifPullPointSubscription(address)
 }
@@ -679,12 +679,12 @@ private suspend fun pullOnvifMessages(camera: CameraEntry, subscription: OnvifPu
 
 private fun containsActiveMotionEvent(xml: String): Boolean {
     val messages = Regex(
-        "<(?:\\\\w+:)?NotificationMessage\\\\b[^>]*>(.*?)</(?:\\\\w+:)?NotificationMessage>",
+        "<(?:\\w+:)?NotificationMessage\\b[^>]*>(.*?)</(?:\\w+:)?NotificationMessage>",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
     ).findAll(xml).map { it.groupValues[1] }
     return messages.any { message ->
         val motionTopic = Regex("Motion|CellMotion|IsMotion", RegexOption.IGNORE_CASE).containsMatchIn(message)
-        val activeValue = Regex("""(?:Value\\\\s*=\\\\s*["']true["']|>\\\\s*true\\\\s*<)""", RegexOption.IGNORE_CASE)
+        val activeValue = Regex("""(?:Value\s*=\s*["']true["']|>\s*true\s*<)""", RegexOption.IGNORE_CASE)
             .containsMatchIn(message)
         motionTopic && activeValue
     }
