@@ -136,6 +136,7 @@ private fun securePrefs(context:Context)=try {
  var retentionDays by remember{mutableIntStateOf(prefs.getInt("recording_retention_days",0))}
  var showRetentionDialog by remember{mutableStateOf(false)}
  var storageSummary by remember{mutableStateOf("Υπολογισμός χώρου εγγραφών…")}
+ var refreshingStorage by remember{mutableStateOf(false)}
  val chooseSnapshotFolder=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()){uri->if(uri!=null){runCatching{context.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION);snapshotFolder=uri.toString();prefs.edit().putString("snapshot_folder",snapshotFolder).apply();backupMessage="Ο φάκελος στιγμιότυπων αποθηκεύτηκε."}.onFailure{backupMessage="Αποτυχία επιλογής φακέλου: ${it.message}"}}}
  var pinSetup by remember{mutableStateOf(false)}
  var pinEntry by remember{mutableStateOf("")}
@@ -167,6 +168,16 @@ private fun securePrefs(context:Context)=try {
       if(snapshotFolder!=null)TextButton(onClick={snapshotFolder=null;prefs.edit().remove("snapshot_folder").apply()}){Text("Χρήση ξανά της εσωτερικής μνήμης")}
       Text("Διαχείριση χώρου εγγραφών",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
       Text(storageSummary,style=MaterialTheme.typography.bodySmall)
+      OutlinedButton(onClick={
+       refreshingStorage=true
+       scope.launch {
+        storageSummary=withContext(Dispatchers.IO){cleanupOldRecordings(context,retentionDays)}
+        refreshingStorage=false
+       }
+      },enabled=!refreshingStorage,modifier=Modifier.fillMaxWidth()) {
+       if(refreshingStorage) CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp) else Icon(Icons.Default.Refresh,null)
+       Spacer(Modifier.width(8.dp));Text(if(refreshingStorage)"Ανανέωση…" else "Ανανέωση στοιχείων χώρου")
+      }
       OutlinedButton(onClick={showRetentionDialog=true},modifier=Modifier.fillMaxWidth()) {
        Icon(Icons.Default.AutoDelete,null);Spacer(Modifier.width(8.dp))
        Text(if(retentionDays==0)"Αυτόματη διαγραφή: Ποτέ" else "Αυτόματη διαγραφή μετά από $retentionDays ημέρες")
