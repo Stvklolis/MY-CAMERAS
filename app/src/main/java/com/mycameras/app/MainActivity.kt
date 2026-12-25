@@ -667,7 +667,7 @@ private suspend fun createOnvifPullPointSubscription(camera: CameraEntry): Onvif
     val address = Regex(
         "<(?:\\w+:)?Address[^>]*>(.*?)</(?:\\w+:)?Address>", RegexOption.IGNORE_CASE
     ).find(reference)?.groupValues?.get(1)?.trim() ?: error("Δεν βρέθηκε διεύθυνση PullPoint.")
-    OnvifPullPointSubscription(address)
+    return OnvifPullPointSubscription(address)
 }
 
 private suspend fun pullOnvifMessages(camera: CameraEntry, subscription: OnvifPullPointSubscription): String =
