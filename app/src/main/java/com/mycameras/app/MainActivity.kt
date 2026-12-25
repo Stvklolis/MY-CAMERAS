@@ -274,6 +274,7 @@ private fun captureCameraFrame(context:Context,surface:SurfaceView?,treeUri:Stri
 @Composable private fun AddCameraDialog(initial:CameraEntry?=null,onDismiss:()->Unit,onSave:(CameraEntry)->Unit){
  var name by remember(initial?.id){mutableStateOf(initial?.name?: "")};var host by remember(initial?.id){mutableStateOf(initial?.host?: "")};var port by remember(initial?.id){mutableStateOf(initial?.port?: "554")}
  var stream by remember(initial?.id){mutableStateOf(initial?.streamUrl?: "")};var user by remember(initial?.id){mutableStateOf(initial?.username?: "")};var pass by remember(initial?.id){mutableStateOf(initial?.password?: "")}
+ val scope=rememberCoroutineScope(); var resolving by remember{mutableStateOf(false)}; var resolveMessage by remember{mutableStateOf("")}
  AlertDialog(onDismissRequest=onDismiss,title={Text(if(initial==null)"Προσθήκη κάμερας" else "Επεξεργασία κάμερας")},text={Column(verticalArrangement=Arrangement.spacedBy(7.dp)){
   OutlinedTextField(name,{name=it},label={Text("Όνομα κάμερας")},singleLine=true)
   OutlinedTextField(host,{host=it},label={Text("IP ή όνομα συσκευής")},singleLine=true)
@@ -281,8 +282,49 @@ private fun captureCameraFrame(context:Context,surface:SurfaceView?,treeUri:Stri
   OutlinedTextField(stream,{stream=it},label={Text("Διεύθυνση ροής (RTSP / HTTP / HLS / DASH)")},placeholder={Text("rtsp://… ή https://…/stream.m3u8")},singleLine=true)
   OutlinedTextField(user,{user=it},label={Text("Όνομα χρήστη (αν υπάρχει)")},singleLine=true)
   OutlinedTextField(pass,{pass=it},label={Text("Κωδικός (αν υπάρχει)")},singleLine=true,visualTransformation=PasswordVisualTransformation())
-  Text("Αν δεν γνωρίζεις τη διεύθυνση RTSP, θα χρειαστεί να τη βρούμε από το μοντέλο της κάμερας.",style=MaterialTheme.typography.bodySmall)
+  if(initial?.protocol=="ONVIF" && initial.address.isNotBlank()) {
+   OutlinedButton(onClick={
+    resolving=true; resolveMessage="Ανάκτηση RTSP από την κάμερα…"
+    scope.launch {
+     try { stream=resolveOnvifStream(initial.copy(username=user.trim(),password=pass)); resolveMessage="Βρέθηκε RTSP stream. Πάτησε Αποθήκευση." }
+     catch(e:Exception) { resolveMessage="ONVIF: "+(e.message ?: "Αποτυχία") }
+     finally { resolving=false }
+    }
+   },enabled=!resolving,modifier=Modifier.fillMaxWidth()) {
+    if(resolving) CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp) else Icon(Icons.Default.Link,null)
+    Spacer(Modifier.width(8.dp)); Text("Αυτόματη λήψη RTSP (ONVIF)")
+   }
+   if(resolveMessage.isNotBlank()) Text(resolveMessage,style=MaterialTheme.typography.bodySmall)
+  }
+  Text("Για ONVIF απαιτούνται έγκυρα στοιχεία σύνδεσης κάμερας.",style=MaterialTheme.typography.bodySmall)
  }},confirmButton={TextButton(enabled=name.isNotBlank()&&host.isNotBlank(),onClick={onSave(CameraEntry(id=initial?.id?:UUID.randomUUID().toString(),name=name.trim(),host=host.trim(),port=port.trim(),protocol=initial?.protocol?:"RTSP",address=initial?.address?:"",streamUrl=stream.trim(),username=user.trim(),password=pass))}){Text("Αποθήκευση")}},dismissButton={TextButton(onClick=onDismiss){Text("Άκυρο")}})
+}
+
+
+private suspend fun resolveOnvifStream(camera:CameraEntry):String = withContext(Dispatchers.IO) {
+ val endpoint=camera.address.trim()
+ require(endpoint.startsWith("http://") || endpoint.startsWith("https://")) { "Δεν υπάρχει έγκυρο ONVIF service URL." }
+ fun request(url:String, action:String, body:String):String {
+  val envelope="<?xml version=\"1.0\" encoding=\"UTF-8\"?><s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\" xmlns:tds=\"http://www.onvif.org/ver10/device/wsdl\" xmlns:trt=\"http://www.onvif.org/ver10/media/wsdl\" xmlns:tt=\"http://www.onvif.org/ver10/schema\"><s:Body>"+body+"</s:Body></s:Envelope>"
+  val c=java.net.URL(url).openConnection() as java.net.HttpURLConnection
+  try {
+   c.requestMethod="POST"; c.connectTimeout=5000; c.readTimeout=7000; c.doOutput=true
+   c.setRequestProperty("Content-Type","application/soap+xml; charset=utf-8; action=\""+action+"\"")
+   if(camera.username.isNotBlank()){val auth=Base64.encodeToString((camera.username+":"+camera.password).toByteArray(Charsets.UTF_8),Base64.NO_WRAP);c.setRequestProperty("Authorization","Basic "+auth)}
+   c.outputStream.use{it.write(envelope.toByteArray(Charsets.UTF_8))}
+   val code=c.responseCode
+   val stream=if(code in 200..299)c.inputStream else c.errorStream
+   val response=stream?.bufferedReader()?.use{it.readText()}.orEmpty()
+   check(code in 200..299){"ONVIF HTTP "+code+": "+response.take(200)}
+   return response
+  } finally { c.disconnect() }
+ }
+ val caps=request(endpoint,"http://www.onvif.org/ver10/device/wsdl/GetCapabilities","<tds:GetCapabilities><tds:Category>Media</tds:Category></tds:GetCapabilities>")
+ val media=Regex("<(?:\\w+:)?XAddr[^>]*>(.*?)</(?:\\w+:)?XAddr>",RegexOption.IGNORE_CASE).find(caps)?.groupValues?.get(1)?.trim() ?: error("Δεν βρέθηκε Media service.")
+ val profiles=request(media,"http://www.onvif.org/ver10/media/wsdl/GetProfiles","<trt:GetProfiles/>")
+ val token=Regex("<(?:\\w+:)?Profiles\\b[^>]*token=\"([^\"]+)\"",RegexOption.IGNORE_CASE).find(profiles)?.groupValues?.get(1) ?: error("Δεν βρέθηκε ONVIF profile.")
+ val stream=request(media,"http://www.onvif.org/ver10/media/wsdl/GetStreamUri","<trt:GetStreamUri><trt:StreamSetup><tt:Stream>RTP-Unicast</tt:Stream><tt:Transport><tt:Protocol>RTSP</tt:Protocol></tt:Transport></trt:StreamSetup><trt:ProfileToken>"+token+"</trt:ProfileToken></trt:GetStreamUri>")
+ Regex("<(?:\\w+:)?Uri[^>]*>(.*?)</(?:\\w+:)?Uri>",RegexOption.IGNORE_CASE).find(stream)?.groupValues?.get(1)?.trim() ?: error("Δεν επιστράφηκε RTSP URI.")
 }
 
 private suspend fun discoverOnvif(context:Context):List<CameraEntry> = withContext(Dispatchers.IO){
