@@ -378,6 +378,31 @@ private fun recordingsDirectory(context: Context): File {
   playbackFile?.let { file -> RecordingPlaybackDialog(file,onDismiss={playbackFile=null}) }
 }
 
+
+@Composable private fun RecordingPlaybackDialog(file: File, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val player = remember(file.absolutePath) {
+        ExoPlayer.Builder(context).build().apply {
+            setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
+            prepare()
+            playWhenReady = true
+        }
+    }
+    DisposableEffect(player) { onDispose { player.release() } }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(file.name) },
+        text = {
+            AndroidView(
+                factory = { ctx -> PlayerView(ctx).apply { this.player = player; useController = true } },
+                update = { it.player = player },
+                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+            )
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Κλείσιμο") } }
+    )
+}
+
 private fun captureCameraFrame(context:Context,surface:SurfaceView?,treeUri:String?){
  if(surface==null){Toast.makeText(context,"Δεν υπάρχει εικόνα για αποθήκευση.",Toast.LENGTH_SHORT).show();return}
  val bitmap=Bitmap.createBitmap(surface.width.coerceAtLeast(1),surface.height.coerceAtLeast(1),Bitmap.Config.ARGB_8888)
