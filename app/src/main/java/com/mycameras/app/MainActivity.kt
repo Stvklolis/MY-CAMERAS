@@ -59,6 +59,7 @@ import java.security.SecureRandom
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 import android.util.Base64
+import androidx.documentfile.provider.DocumentFile
 
 
 private fun buildCameraMediaSource(context:Context, rawUrl:String, username:String, password:String):MediaSource? {
@@ -116,6 +117,8 @@ private fun securePrefs(context:Context)=try {
  var scanning by remember{mutableStateOf(false)}
  var message by remember{mutableStateOf("Πρόσθεσε κάμερα με RTSP ή αναζήτησε συσκευές ONVIF στο Wi-Fi.")}
  var backupMessage by remember{mutableStateOf("")}
+ var snapshotFolder by remember{mutableStateOf(prefs.getString("snapshot_folder",null))}
+ val chooseSnapshotFolder=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()){uri->if(uri!=null){runCatching{context.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION);snapshotFolder=uri.toString();prefs.edit().putString("snapshot_folder",snapshotFolder).apply();backupMessage="Ο φάκελος στιγμιότυπων αποθηκεύτηκε."}.onFailure{backupMessage="Αποτυχία επιλογής φακέλου: ${it.message}"}}}
  var pinSetup by remember{mutableStateOf(false)}
  var pinEntry by remember{mutableStateOf("")}
  var pinError by remember{mutableStateOf("")}
@@ -137,6 +140,10 @@ private fun securePrefs(context:Context)=try {
       OutlinedButton(onClick={pinSetup=true;newPin="";confirmPin=""},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Lock,null);Spacer(Modifier.width(8.dp));Text(if(prefs.getString("pin_hash",null)==null)"Ορισμός PIN" else "Αλλαγή PIN")}
       if(prefs.getString("pin_hash",null)!=null) TextButton(onClick={prefs.edit().remove("pin_hash").remove("pin_salt").apply()}){Text("Απενεργοποίηση PIN")}
       Text("Το PIN προστατεύει το άνοιγμα της εφαρμογής σε αυτή τη συσκευή.",style=MaterialTheme.typography.bodySmall) 
+      Text("Αποθήκευση στιγμιότυπων",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+      Text(if(snapshotFolder==null)"Τα στιγμιότυπα αποθηκεύονται στον χώρο της εφαρμογής." else "Έχει επιλεγεί εξωτερικός φάκελος αποθήκευσης.",style=MaterialTheme.typography.bodySmall)
+      OutlinedButton(onClick={chooseSnapshotFolder.launch(null)},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Folder,null);Spacer(Modifier.width(8.dp));Text("Επιλογή φακέλου / κάρτας SD")}
+      if(snapshotFolder!=null)TextButton(onClick={snapshotFolder=null;prefs.edit().remove("snapshot_folder").apply()}){Text("Χρήση ξανά της μνήμης εφαρμογής")}
       Text("Αντίγραφο ασφαλείας",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
       Text("Το αντίγραφο περιλαμβάνει τις διευθύνσεις και τα στοιχεία σύνδεσης των καμερών. Το αρχείο JSON δεν είναι κρυπτογραφημένο· φύλαξέ το σε ασφαλές σημείο και μην το στείλεις σε άλλους.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
       OutlinedButton(onClick={exportBackup.launch("MY-CAMERAS-backup.json")},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Save,null);Spacer(Modifier.width(8.dp));Text("Δημιουργία αντιγράφου ασφαλείας")}
@@ -231,7 +238,7 @@ private fun securePrefs(context:Context)=try {
    Card(Modifier.fillMaxWidth()){Column(Modifier.padding(18.dp)){Text("Δεν έχει οριστεί διεύθυνση RTSP.");Text("Άνοιξε επεξεργασία κάμερας και πρόσθεσε το πλήρες RTSP URL.",style=MaterialTheme.typography.bodySmall)}}
   } else {
    AndroidView(factory={ctx->PlayerView(ctx).apply{this.player=player;useController=true;surfaceView=videoSurfaceView as? SurfaceView}},update={view->view.player=player;surfaceView=view.videoSurfaceView as? SurfaceView},modifier=Modifier.fillMaxWidth().aspectRatio(16f/9f))
-   OutlinedButton(onClick={captureCameraFrame(appContext,surfaceView)},enabled=surfaceView!=null&&player.isPlaying,modifier=Modifier.fillMaxWidth()){
+   OutlinedButton(onClick={captureCameraFrame(appContext,surfaceView,snapshotFolder)},enabled=surfaceView!=null&&player.isPlaying,modifier=Modifier.fillMaxWidth()){
     Icon(Icons.Default.PhotoCamera,null);Spacer(Modifier.width(8.dp));Text("Λήψη στιγμιότυπου")
    }
   }
@@ -240,18 +247,24 @@ private fun securePrefs(context:Context)=try {
  }
 }
 
-private fun captureCameraFrame(context:Context,surface:SurfaceView?){
+private fun captureCameraFrame(context:Context,surface:SurfaceView?,treeUri:String?){
  if(surface==null){Toast.makeText(context,"Δεν υπάρχει εικόνα για αποθήκευση.",Toast.LENGTH_SHORT).show();return}
  val bitmap=Bitmap.createBitmap(surface.width.coerceAtLeast(1),surface.height.coerceAtLeast(1),Bitmap.Config.ARGB_8888)
  val thread=HandlerThread("camera-snapshot").apply{start()}
  PixelCopy.request(surface,bitmap,{result->
   try{
    if(result==PixelCopy.SUCCESS){
-    val dir=context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)?:context.filesDir
-    if(!dir.exists())dir.mkdirs()
-    val file=java.io.File(dir,"MY-CAMERAS-${System.currentTimeMillis()}.jpg")
-    file.outputStream().use{bitmap.compress(Bitmap.CompressFormat.JPEG,92,it)}
-    Toast.makeText(context,"Το στιγμιότυπο αποθηκεύτηκε: ${file.name}",Toast.LENGTH_LONG).show()
+    val fileName="MY-CAMERAS-${System.currentTimeMillis()}.jpg"
+    if(!treeUri.isNullOrBlank()){
+     val folder=DocumentFile.fromTreeUri(context,Uri.parse(treeUri)) ?: error("Invalid storage folder")
+     val target=folder.createFile("image/jpeg",fileName) ?: error("Could not create image file")
+     context.contentResolver.openOutputStream(target.uri)?.use{bitmap.compress(Bitmap.CompressFormat.JPEG,92,it)} ?: error("Could not open storage folder")
+    }else{
+     val dir=context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)?:context.filesDir
+     if(!dir.exists())dir.mkdirs()
+     java.io.File(dir,fileName).outputStream().use{bitmap.compress(Bitmap.CompressFormat.JPEG,92,it)}
+    }
+    Toast.makeText(context,"Το στιγμιότυπο αποθηκεύτηκε: $fileName",Toast.LENGTH_LONG).show()
    }else Toast.makeText(context,"Δεν ήταν δυνατή η λήψη εικόνας (κωδικός $result).",Toast.LENGTH_LONG).show()
   }catch(e:Exception){Toast.makeText(context,"Αποτυχία αποθήκευσης: ${e.message}",Toast.LENGTH_LONG).show()}
   finally{bitmap.recycle();thread.quitSafely()}
