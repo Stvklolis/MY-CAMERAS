@@ -218,7 +218,7 @@ private fun securePrefs(context:Context)=try {
 }
 
 
-private class CameraRecorder(context: Context, private val streamUrl: String, username: String, password: String) {
+private class CameraRecorder(context: Context, private val streamUrl: String, private val username: String, private val password: String) {
     private val libVlc = LibVLC(context.applicationContext, arrayListOf("--rtsp-tcp", "--no-video-title-show"))
     private val mediaPlayer = MediaPlayer(libVlc)
     private var media: Media? = null
@@ -261,13 +261,13 @@ private fun recordingsDirectory(context: Context): File {
  var isRecording by remember(camera.id){mutableStateOf(false)}
  var recordingMessage by remember(camera.id){mutableStateOf("")}
  var showRecordings by remember{mutableStateOf(false)}
- var recordings by remember(camera.id){mutableStateOf(recordingsDirectory(LocalContext.current).listFiles()?.filter{it.isFile && it.extension.equals("ts",true)}?.sortedByDescending{it.lastModified()}.orEmpty())}
+ val appContext=LocalContext.current
+ var recordings by remember(camera.id){mutableStateOf(recordingsDirectory(appContext).listFiles()?.filter{it.isFile && it.extension.equals("ts",true)}?.sortedByDescending{it.lastModified()}.orEmpty())}
  var activeRecorder by remember(camera.id){mutableStateOf<CameraRecorder?>(null)}
  var playbackFile by remember{mutableStateOf<File?>(null)}
  DisposableEffect(camera.id) { onDispose { runCatching { activeRecorder?.stop(); activeRecorder?.release() }; activeRecorder=null } }
  var retryAttempt by remember{mutableIntStateOf(0)}
  var surfaceView by remember{mutableStateOf<SurfaceView?>(null)}
- val appContext=LocalContext.current
  val player= remember(camera.id){
   ExoPlayer.Builder(appContext).build().apply {
    val raw=camera.streamUrl.trim()
