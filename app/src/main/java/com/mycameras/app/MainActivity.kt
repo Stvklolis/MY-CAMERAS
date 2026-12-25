@@ -4,12 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.net.wifi.WifiManager
-import android.graphics.Bitmap
-import java.io.File
-import java.io.FileOutputStream
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -163,7 +157,6 @@ private fun securePrefs(context:Context)=try {
 
 @Composable private fun LiveCameraScreen(camera:CameraEntry){
  var error by remember{mutableStateOf("")}
- var snapshotMessage by remember{mutableStateOf("")}
  val appContext=LocalContext.current
  val player= remember(camera.id){
   ExoPlayer.Builder(appContext).build().apply {
@@ -185,14 +178,6 @@ private fun securePrefs(context:Context)=try {
    Card(Modifier.fillMaxWidth()){Column(Modifier.padding(18.dp)){Text("Δεν έχει οριστεί διεύθυνση RTSP.");Text("Άνοιξε επεξεργασία κάμερας και πρόσθεσε το πλήρες RTSP URL.",style=MaterialTheme.typography.bodySmall)}}
   } else AndroidView(factory={ctx->PlayerView(ctx).apply{this.player=player;useController=true}},modifier=Modifier.fillMaxWidth().aspectRatio(16f/9f))
   if(error.isNotBlank())Text("Σφάλμα: $error",color=MaterialTheme.colorScheme.error)
-  OutlinedButton(onClick={
-   val frame=player.videoSize
-   val folder=File(appContext.getExternalFilesDir(null),"Snapshots").apply{mkdirs()}
-   val stamp=SimpleDateFormat("yyyyMMdd-HHmmss",Locale.getDefault()).format(Date())
-   val file=File(folder,"camera-$stamp.jpg")
-   snapshotMessage="Η λήψη στιγμιότυπου από τη ροή RTSP δεν υποστηρίζεται αξιόπιστα από αυτή την έκδοση."
-  },modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.PhotoCamera,null);Spacer(Modifier.width(8.dp));Text("Λήψη φωτογραφίας")}
-  if(snapshotMessage.isNotBlank())Text(snapshotMessage,style=MaterialTheme.typography.bodySmall)
   Text("Η αναπαραγωγή εξαρτάται από το αν η κάμερα παρέχει συμβατή ροή RTSP και σωστά στοιχεία σύνδεσης.",style=MaterialTheme.typography.bodySmall)
  }
 }
