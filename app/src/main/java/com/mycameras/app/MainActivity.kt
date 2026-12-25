@@ -45,6 +45,7 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -149,7 +150,7 @@ private fun securePrefs(context:Context)=try {
     selected!=null -> LiveCameraScreen(selected!!)
     else -> Column(Modifier.padding(pad).fillMaxSize().padding(16.dp)){
       Text("Οι κάμερές μου",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
-      Text("RTSP · RTMP · HTTP/HTTPS · HLS · DASH · ONVIF (αναζήτηση)",style=MaterialTheme.typography.bodyMedium)
+      Text("RTSP · HTTP/HTTPS · HLS · DASH · ONVIF discovery",style=MaterialTheme.typography.bodyMedium)
       if(cameras.size>=2){ Spacer(Modifier.height(8.dp)); OutlinedButton(onClick={multiView=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.GridView,null);Spacer(Modifier.width(8.dp));Text("Προβολή έως 4 καμερών μαζί")} }
       Spacer(Modifier.height(10.dp))
       Button(onClick={scanning=true;message="Αναζήτηση ONVIF στο τοπικό Wi-Fi…";scope.launch{val r=withContext(Dispatchers.IO){discoverOnvif(context)};discovered=r;scanning=false;message=if(r.isEmpty())"Δεν βρέθηκαν ONVIF συσκευές. Μπορείς να προσθέσεις κάμερα χειροκίνητα." else "Βρέθηκαν ${r.size} συσκευές."}},enabled=!scanning,modifier=Modifier.fillMaxWidth()){
@@ -207,6 +208,8 @@ private fun securePrefs(context:Context)=try {
 
 @Composable private fun LiveCameraScreen(camera:CameraEntry){
  var error by remember{mutableStateOf("")}
+ var connectionStatus by remember{mutableStateOf("Αναμονή σύνδεσης")}
+ var retryAttempt by remember{mutableIntStateOf(0)}
  var surfaceView by remember{mutableStateOf<SurfaceView?>(null)}
  val appContext=LocalContext.current
  val player= remember(camera.id){
@@ -216,12 +219,14 @@ private fun securePrefs(context:Context)=try {
     val mediaSource=buildCameraMediaSource(appContext,raw,camera.username,camera.password)
     if(mediaSource!=null){setMediaSource(mediaSource);prepare();playWhenReady=true}else error="Μη υποστηριζόμενη διεύθυνση ροής"
    }
-   addListener(object:Player.Listener{override fun onPlayerError(e:androidx.media3.common.PlaybackException){error=e.message?: "Αποτυχία σύνδεσης RTSP"}})
+   addListener(object:Player.Listener{override fun onPlaybackStateChanged(playbackState:Int){connectionStatus=when(playbackState){Player.STATE_BUFFERING->"Σύνδεση / φόρτωση εικόνας…";Player.STATE_READY->"Συνδεδεμένη";Player.STATE_ENDED->"Η ροή ολοκληρώθηκε";else->connectionStatus}};override fun onPlayerError(e:androidx.media3.common.PlaybackException){error=e.message?:"Αποτυχία σύνδεσης";connectionStatus="Χωρίς σύνδεση · επαναπροσπάθεια σε λίγο";retryAttempt++}})
   }
  }
  DisposableEffect(player){onDispose{player.release()}}
+ LaunchedEffect(player,retryAttempt){if(retryAttempt>0){delay((5000L*(1L shl (retryAttempt-1).coerceAtMost(2))).coerceAtMost(20000L));error="";player.prepare();player.playWhenReady=true}}
  Column(Modifier.fillMaxSize().padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
   Text(camera.name,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
+  Text(connectionStatus,style=MaterialTheme.typography.bodySmall,color=if(connectionStatus=="Συνδεδεμένη")MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary)
   if(camera.streamUrl.isBlank()) {
    Card(Modifier.fillMaxWidth()){Column(Modifier.padding(18.dp)){Text("Δεν έχει οριστεί διεύθυνση RTSP.");Text("Άνοιξε επεξεργασία κάμερας και πρόσθεσε το πλήρες RTSP URL.",style=MaterialTheme.typography.bodySmall)}}
   } else {
@@ -231,7 +236,7 @@ private fun securePrefs(context:Context)=try {
    }
   }
   if(error.isNotBlank())Text("Σφάλμα: $error",color=MaterialTheme.colorScheme.error)
-  Text("Υποστηριζόμενες ροές: RTSP, RTMP, HTTP/HTTPS, HLS και DASH. Το MJPEG και τα κλειστά πρωτόκολλα κατασκευαστών χρειάζονται ειδικό χειρισμό και δεν υποστηρίζονται ακόμη.",style=MaterialTheme.typography.bodySmall)
+  Text("Υποστηριζόμενες ροές: RTSP, HTTP/HTTPS, HLS και DASH. RTMP, MJPEG και κλειστά πρωτόκολλα κατασκευαστών δεν υποστηρίζονται ακόμη.",style=MaterialTheme.typography.bodySmall)
  }
 }
 
@@ -260,7 +265,7 @@ private fun captureCameraFrame(context:Context,surface:SurfaceView?){
   OutlinedTextField(name,{name=it},label={Text("Όνομα κάμερας")},singleLine=true)
   OutlinedTextField(host,{host=it},label={Text("IP ή όνομα συσκευής")},singleLine=true)
   OutlinedTextField(port,{port=it},label={Text("Θύρα RTSP")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))
-  OutlinedTextField(stream,{stream=it},label={Text("Διεύθυνση ροής (RTSP / RTMP / HTTP / HLS / DASH)")},placeholder={Text("rtsp://… ή https://…/stream.m3u8")},singleLine=true)
+  OutlinedTextField(stream,{stream=it},label={Text("Διεύθυνση ροής (RTSP / HTTP / HLS / DASH)")},placeholder={Text("rtsp://… ή https://…/stream.m3u8")},singleLine=true)
   OutlinedTextField(user,{user=it},label={Text("Όνομα χρήστη (αν υπάρχει)")},singleLine=true)
   OutlinedTextField(pass,{pass=it},label={Text("Κωδικός (αν υπάρχει)")},singleLine=true,visualTransformation=PasswordVisualTransformation())
   Text("Αν δεν γνωρίζεις τη διεύθυνση RTSP, θα χρειαστεί να τη βρούμε από το μοντέλο της κάμερας.",style=MaterialTheme.typography.bodySmall)
