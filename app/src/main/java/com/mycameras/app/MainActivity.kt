@@ -65,7 +65,6 @@ private fun buildCameraMediaSource(context:Context, rawUrl:String, username:Stri
  } else Uri.parse(raw)
  return when {
   raw.startsWith("rtsp://",true) -> RtspMediaSource.Factory().setForceUseRtpTcp(true).createMediaSource(MediaItem.fromUri(uri))
-  raw.startsWith("rtmp://",true) -> androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(androidx.media3.rtmp.RtmpDataSource.Factory()).createMediaSource(MediaItem.fromUri(uri))
   raw.startsWith("http://",true)||raw.startsWith("https://",true) -> {
    val request=DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
    if(username.isNotBlank()) request.setDefaultRequestProperties(mapOf("Authorization" to "Basic " + android.util.Base64.encodeToString("$username:$password".toByteArray(),android.util.Base64.NO_WRAP)))
@@ -193,11 +192,8 @@ private fun securePrefs(context:Context)=try {
   ExoPlayer.Builder(appContext).build().apply {
    val raw=camera.streamUrl.trim()
    if(raw.isNotBlank()){
-    val uri=if(camera.username.isNotBlank()&&!raw.contains("@")&&raw.startsWith("rtsp://")) {
-     val rest=raw.removePrefix("rtsp://");Uri.parse("rtsp://${Uri.encode(camera.username)}:${Uri.encode(camera.password)}@${rest}")
-    } else Uri.parse(raw)
-    setMediaSource(RtspMediaSource.Factory().setForceUseRtpTcp(true).createMediaSource(MediaItem.fromUri(uri)))
-    prepare();playWhenReady=true
+    val mediaSource=buildCameraMediaSource(appContext,raw,camera.username,camera.password)
+    if(mediaSource!=null){setMediaSource(mediaSource);prepare();playWhenReady=true}else error="Μη υποστηριζόμενη διεύθυνση ροής"
    }
    addListener(object:Player.Listener{override fun onPlayerError(e:androidx.media3.common.PlaybackException){error=e.message?: "Αποτυχία σύνδεσης RTSP"}})
   }
