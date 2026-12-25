@@ -133,6 +133,9 @@ private fun securePrefs(context:Context)=try {
  var message by remember{mutableStateOf("Πρόσθεσε κάμερα με RTSP ή αναζήτησε συσκευές ONVIF στο Wi-Fi.")}
  var backupMessage by remember{mutableStateOf("")}
  var snapshotFolder by remember{mutableStateOf(prefs.getString("snapshot_folder",null))}
+ var retentionDays by remember{mutableIntStateOf(prefs.getInt("recording_retention_days",0))}
+ var showRetentionDialog by remember{mutableStateOf(false)}
+ var storageSummary by remember{mutableStateOf("Υπολογισμός χώρου εγγραφών…")}
  val chooseSnapshotFolder=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()){uri->if(uri!=null){runCatching{context.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION);snapshotFolder=uri.toString();prefs.edit().putString("snapshot_folder",snapshotFolder).apply();backupMessage="Ο φάκελος στιγμιότυπων αποθηκεύτηκε."}.onFailure{backupMessage="Αποτυχία επιλογής φακέλου: ${it.message}"}}}
  var pinSetup by remember{mutableStateOf(false)}
  var pinEntry by remember{mutableStateOf("")}
@@ -143,6 +146,9 @@ private fun securePrefs(context:Context)=try {
  val exportBackup=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->if(uri!=null){runCatching{context.contentResolver.openOutputStream(uri)?.use{out->out.write(JSONObject().put("format","my-cameras-backup-v1").put("cameras",JSONArray(prefs.getString("cameras","[]")?:"[]")).put("dark",dark).toString(2).toByteArray(Charsets.UTF_8))};backupMessage="Το αντίγραφο ασφαλείας αποθηκεύτηκε."}.onFailure{backupMessage="Αποτυχία αποθήκευσης: ${it.message}"}}}
  val importBackup=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null){runCatching{val raw=context.contentResolver.openInputStream(uri)!!.bufferedReader().use{it.readText()};val obj=JSONObject(raw);require(obj.optString("format")=="my-cameras-backup-v1"){"Μη έγκυρο αρχείο MY CAMERAS"};val array=obj.getJSONArray("cameras");val restored=loadCameras(array.toString());prefs.edit().putString("cameras",saveCameras(restored)).putBoolean("dark",obj.optBoolean("dark",true)).apply();cameras=restored;dark=obj.optBoolean("dark",true);backupMessage="Η επαναφορά ολοκληρώθηκε. Κάμερες: ${restored.size}"}.onFailure{backupMessage="Αποτυχία επαναφοράς: ${it.message}"}}}
  val scope= rememberCoroutineScope()
+ LaunchedEffect(retentionDays) {
+  storageSummary = withContext(Dispatchers.IO) { cleanupOldRecordings(context, retentionDays) }
+ }
  MaterialTheme(colorScheme=if(dark) darkColorScheme() else lightColorScheme()){
   Scaffold(topBar={TopAppBar(title={Column{Text("MY CAMERAS",fontWeight=FontWeight.Bold);Text("Κέντρο παρακολούθησης",style=MaterialTheme.typography.labelSmall)}},navigationIcon={if(selected!=null||multiView)IconButton(onClick={selected=null;multiView=false}){Icon(Icons.Default.ArrowBack,"Πίσω")}},actions={IconButton(onClick={tab=1;selected=null}){Icon(Icons.Default.Settings,"Ρυθμίσεις")}})},
    bottomBar={NavigationBar{NavigationBarItem(tab==0,{tab=0;selected=null},{Icon(Icons.Default.Videocam,null)},label={Text("Κάμερες")});NavigationBarItem(tab==1,{tab=1;selected=null},{Icon(Icons.Default.Settings,null)},label={Text("Ρυθμίσεις")})}},
@@ -159,6 +165,13 @@ private fun securePrefs(context:Context)=try {
       Text(if(snapshotFolder==null)"Στιγμιότυπα και εγγραφές αποθηκεύονται αρχικά στον χώρο της εφαρμογής. Επίλεξε φάκελο για εξαγωγή στην SD." else "Οι εγγραφές και τα στιγμιότυπα αντιγράφονται στον επιλεγμένο φάκελο μετά την αποθήκευση.",style=MaterialTheme.typography.bodySmall)
       OutlinedButton(onClick={chooseSnapshotFolder.launch(null)},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Folder,null);Spacer(Modifier.width(8.dp));Text("Επιλογή φακέλου αποθήκευσης / κάρτας SD")}
       if(snapshotFolder!=null)TextButton(onClick={snapshotFolder=null;prefs.edit().remove("snapshot_folder").apply()}){Text("Χρήση ξανά της εσωτερικής μνήμης")}
+      Text("Διαχείριση χώρου εγγραφών",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+      Text(storageSummary,style=MaterialTheme.typography.bodySmall)
+      OutlinedButton(onClick={showRetentionDialog=true},modifier=Modifier.fillMaxWidth()) {
+       Icon(Icons.Default.AutoDelete,null);Spacer(Modifier.width(8.dp))
+       Text(if(retentionDays==0)"Αυτόματη διαγραφή: Ποτέ" else "Αυτόματη διαγραφή μετά από $retentionDays ημέρες")
+      }
+      Text("Η εκκαθάριση αφαιρεί μόνο παλιά αρχεία εγγραφών βίντεο από τον εσωτερικό χώρο της εφαρμογής. Δεν διαγράφει στιγμιότυπα ή αρχεία στον φάκελο SD.",style=MaterialTheme.typography.bodySmall)
       Text("Αντίγραφο ασφαλείας",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
       Text("Το αντίγραφο περιλαμβάνει τις διευθύνσεις και τα στοιχεία σύνδεσης των καμερών. Το αρχείο JSON δεν είναι κρυπτογραφημένο· φύλαξέ το σε ασφαλές σημείο και μην το στείλεις σε άλλους.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
       OutlinedButton(onClick={exportBackup.launch("MY-CAMERAS-backup.json")},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Save,null);Spacer(Modifier.width(8.dp));Text("Δημιουργία αντιγράφου ασφαλείας")}
@@ -224,6 +237,23 @@ private fun securePrefs(context:Context)=try {
     }
    }
   }
+  if(showRetentionDialog) AlertDialog(
+   onDismissRequest={showRetentionDialog=false},
+   title={Text("Αυτόματη διαγραφή εγγραφών")},
+   text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+    listOf(0,7,14,30,60).forEach { days ->
+     Row(verticalAlignment=Alignment.CenterVertically) {
+      RadioButton(selected=retentionDays==days,onClick={
+       retentionDays=days
+       prefs.edit().putInt("recording_retention_days",days).apply()
+       showRetentionDialog=false
+      })
+      Text(if(days==0)"Ποτέ" else "Μετά από $days ημέρες")
+     }
+    }
+   }},
+   confirmButton={TextButton(onClick={showRetentionDialog=false}){Text("Κλείσιμο")}}
+  )
   if(pinSetup) AlertDialog(onDismissRequest={pinSetup=false},title={Text("Ρύθμιση PIN")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){OutlinedTextField(newPin,{newPin=it.filter(Char::isDigit).take(8)},label={Text("Νέο PIN (4–8 ψηφία)")},singleLine=true,visualTransformation=PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword));OutlinedTextField(confirmPin,{confirmPin=it.filter(Char::isDigit).take(8)},label={Text("Επιβεβαίωση PIN")},singleLine=true,visualTransformation=PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword));if(pinError.isNotBlank())Text(pinError,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)}},confirmButton={TextButton(onClick={if(newPin.length<4||newPin!=confirmPin){pinError="Το PIN πρέπει να έχει 4–8 ίδια ψηφία και στις δύο καταχωρίσεις."}else{val salt=ByteArray(16).also{SecureRandom().nextBytes(it)};prefs.edit().putString("pin_salt",Base64.encodeToString(salt,Base64.NO_WRAP)).putString("pin_hash",pinHash(newPin,salt)).apply();pinSetup=false;pinError=""}}){Text("Αποθήκευση")}},dismissButton={TextButton(onClick={pinSetup=false}){Text("Άκυρο")}})
   if(showAdd) AddCameraDialog(onDismiss={showAdd=false}){c->cameras=cameras+c;prefs.edit().putString("cameras",saveCameras(cameras)).apply();showAdd=false}
   editing?.let { old -> AddCameraDialog(initial=old,onDismiss={editing=null}){updated->cameras=cameras.map{if(it.id==old.id)updated else it};prefs.edit().putString("cameras",saveCameras(cameras)).apply();editing=null} }
@@ -318,6 +348,31 @@ private fun exportRecordingToFolder(context: Context, file: File, treeUri: Strin
         throw error
     }
     return "Η εγγραφή αποθηκεύτηκε και στην επιλεγμένη κάρτα SD."
+}
+
+private fun cleanupOldRecordings(context: Context, retentionDays: Int): String {
+    val directory = recordingsDirectory(context)
+    val recordings = directory.listFiles()
+        ?.filter { it.isFile && it.extension.equals("ts", ignoreCase = true) }
+        .orEmpty()
+    var deletedCount = 0
+    if (retentionDays > 0) {
+        val cutoff = System.currentTimeMillis() - retentionDays * 24L * 60L * 60L * 1000L
+        recordings.filter { it.lastModified() < cutoff }.forEach { file ->
+            if (file.delete()) deletedCount++
+        }
+    }
+    val remaining = directory.listFiles()
+        ?.filter { it.isFile && it.extension.equals("ts", ignoreCase = true) }
+        .orEmpty()
+    val totalBytes = remaining.sumOf { it.length() }
+    val usedMb = totalBytes / (1024.0 * 1024.0)
+    val sizeText = String.format(java.util.Locale.getDefault(), "%.1f MB", usedMb)
+    return if (deletedCount > 0) {
+        "Χώρος εγγραφών: $sizeText · Διαγράφηκαν $deletedCount παλιά βίντεο."
+    } else {
+        "Χώρος εγγραφών: $sizeText · Αρχεία: ${remaining.size}."
+    }
 }
 
 private fun recordingsDirectory(context: Context): File {
