@@ -449,9 +449,72 @@ private fun recordingsDirectory(context: Context): File {
     return File(root, "MY-CAMERAS").apply { if (!exists()) mkdirs() }
 }
 
+private suspend fun testCameraConnection(camera: CameraEntry): String = withContext(Dispatchers.IO) {
+    val rawUrl = camera.streamUrl.trim()
+    require(rawUrl.isNotBlank()) { "Δεν έχει οριστεί διεύθυνση ροής." }
+    val uri = Uri.parse(rawUrl)
+    val host = uri.host?.takeIf { it.isNotBlank() } ?: camera.host.trim()
+    require(host.isNotBlank()) { "Δεν είναι έγκυρη η διεύθυνση κάμερας." }
+
+    if (rawUrl.startsWith("rtsp://", true)) {
+        val port = if (uri.port > 0) uri.port else 554
+        java.net.Socket().use { socket ->
+            socket.connect(java.net.InetSocketAddress(host, port), 5000)
+            socket.soTimeout = 5000
+            val writer = socket.getOutputStream().bufferedWriter(Charsets.US_ASCII)
+            val reader = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
+            val requestUri = rawUrl.substringBefore("#")
+            writer.write("OPTIONS $requestUri RTSP/1.0\\r\\nCSeq: 1\\r\\nUser-Agent: MY-CAMERAS\\r\\n")
+            if (camera.username.isNotBlank()) {
+                val credentials = Base64.encodeToString(
+                    "${camera.username}:${camera.password}".toByteArray(Charsets.UTF_8),
+                    Base64.NO_WRAP
+                )
+                writer.write("Authorization: Basic $credentials\\r\\n")
+            }
+            writer.write("\\r\\n")
+            writer.flush()
+            val statusLine = reader.readLine().orEmpty()
+            val statusCode = Regex("RTSP/\\\\d\\\\.\\\\d\\\\s+(\\\\d{3})").find(statusLine)?.groupValues?.get(1)?.toIntOrNull()
+                ?: error("Η κάμερα απάντησε με μη αναγνωρίσιμη απόκριση.")
+            when (statusCode) {
+                in 200..299 -> "Επιτυχία: η κάμερα απάντησε μέσω RTSP (HTTP-like status $statusCode). Τα στοιχεία σύνδεσης έγιναν δεκτά για το OPTIONS."
+                401, 403 -> "Η κάμερα είναι προσβάσιμη, αλλά ζητά διαφορετική πιστοποίηση (κωδικός $statusCode). Το RTSP Digest authentication δεν ελέγχεται από αυτή τη δοκιμή."
+                else -> "Η κάμερα απάντησε μέσω RTSP με κωδικό $statusCode."
+            }
+        }
+    } else if (rawUrl.startsWith("http://", true) || rawUrl.startsWith("https://", true)) {
+        val connection = java.net.URL(rawUrl).openConnection() as java.net.HttpURLConnection
+        try {
+            connection.requestMethod = "HEAD"
+            connection.connectTimeout = 5000
+            connection.readTimeout = 5000
+            if (camera.username.isNotBlank()) {
+                val credentials = Base64.encodeToString(
+                    "${camera.username}:${camera.password}".toByteArray(Charsets.UTF_8),
+                    Base64.NO_WRAP
+                )
+                connection.setRequestProperty("Authorization", "Basic $credentials")
+            }
+            val code = connection.responseCode
+            when (code) {
+                in 200..299 -> "Επιτυχία: ο διακομιστής ροής απάντησε (HTTP $code)."
+                401, 403 -> "Η διεύθυνση είναι προσβάσιμη, αλλά η πρόσβαση απορρίφθηκε (HTTP $code)."
+                else -> "Ο διακομιστής απάντησε με HTTP $code."
+            }
+        } finally {
+            connection.disconnect()
+        }
+    } else {
+        error("Δεν υποστηρίζεται αυτός ο τύπος διεύθυνσης.")
+    }
+}
+
 @Composable private fun LiveCameraScreen(camera:CameraEntry, snapshotFolder:String?){
  var error by remember{mutableStateOf("")}
  var connectionStatus by remember{mutableStateOf("Αναμονή σύνδεσης")}
+ var testMessage by remember(camera.id){mutableStateOf("")}
+ var testingConnection by remember(camera.id){mutableStateOf(false)}
  var isRecording by remember(camera.id){mutableStateOf(false)}
  var recordingMessage by remember(camera.id){mutableStateOf("")}
  var showRecordings by remember{mutableStateOf(false)}
@@ -478,6 +541,25 @@ private fun recordingsDirectory(context: Context): File {
  Column(Modifier.fillMaxSize().padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
   Text(camera.name,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
   Text(connectionStatus,style=MaterialTheme.typography.bodySmall,color=if(connectionStatus=="Συνδεδεμένη")MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary)
+  OutlinedButton(
+   onClick={
+    testingConnection=true
+    testMessage="Έλεγχος σύνδεσης…"
+    exportScope.launch {
+     testMessage=runCatching { testCameraConnection(camera) }
+      .getOrElse { "Αποτυχία ελέγχου: ${it.message ?: "Άγνωστο σφάλμα"}" }
+     testingConnection=false
+    }
+   },
+   enabled=!testingConnection && camera.streamUrl.isNotBlank(),
+   modifier=Modifier.fillMaxWidth()
+  ) {
+   if(testingConnection) CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)
+   else Icon(Icons.Default.NetworkCheck,null)
+   Spacer(Modifier.width(8.dp))
+   Text(if(testingConnection) "Έλεγχος…" else "Έλεγχος σύνδεσης κάμερας")
+  }
+  if(testMessage.isNotBlank()) Text(testMessage,style=MaterialTheme.typography.bodySmall,color=if(testMessage.startsWith("Επιτυχία")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary)
   if(camera.streamUrl.isBlank()) {
    Card(Modifier.fillMaxWidth()){Column(Modifier.padding(18.dp)){Text("Δεν έχει οριστεί διεύθυνση RTSP.");Text("Άνοιξε επεξεργασία κάμερας και πρόσθεσε το πλήρες RTSP URL.",style=MaterialTheme.typography.bodySmall)}}
   } else {
