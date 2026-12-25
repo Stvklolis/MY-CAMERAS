@@ -332,6 +332,7 @@ private fun recordingsDirectory(context: Context): File {
  var recordingMessage by remember(camera.id){mutableStateOf("")}
  var showRecordings by remember{mutableStateOf(false)}
  val appContext=LocalContext.current
+ val exportScope=rememberCoroutineScope()
  var recordings by remember(camera.id){mutableStateOf(recordingsDirectory(appContext).listFiles()?.filter{it.isFile && it.extension.equals("ts",true)}?.sortedByDescending{it.lastModified()}.orEmpty())}
  var activeRecorder by remember(camera.id){mutableStateOf<CameraRecorder?>(null)}
  var playbackFile by remember{mutableStateOf<File?>(null)}
@@ -460,7 +461,7 @@ private fun recordingsDirectory(context: Context): File {
       TextButton(onClick={
        val filesToExport = recordings.toList()
        showRecordings = false
-       scope.launch {
+       exportScope.launch {
         val result = withContext(Dispatchers.IO) {
          runCatching {
           filesToExport.forEach { exportRecordingToFolder(appContext, it, snapshotFolder) }
