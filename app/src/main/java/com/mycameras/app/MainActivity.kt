@@ -181,7 +181,7 @@ private fun securePrefs(context:Context)=try {
       Text("Η πρόσβαση εκτός σπιτιού, ειδοποιήσεις κίνησης και PTZ απαιτούν έλεγχο συμβατότητας ανά μοντέλο κάμερας.",style=MaterialTheme.typography.bodySmall)
       Text("MY CAMERAS · 0.6.2",style=MaterialTheme.typography.labelSmall)
     }
-    multiView -> MultiCameraScreen(cameras.take(4))
+    multiView -> MultiCameraScreen(cameras)
     selected!=null -> LiveCameraScreen(selected!!, snapshotFolder)
     else -> Column(Modifier.padding(pad).fillMaxSize().padding(16.dp)){
       Text("Οι κάμερές μου",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
@@ -268,6 +268,10 @@ private fun securePrefs(context:Context)=try {
   mutableStateOf(cameras.take(4).map{it.id})
  }
  val selectedCameras=cameras.filter{it.id in selectedCameraIds}
+ LaunchedEffect(selectedCameras.size) {
+  if(selectedCameras.isEmpty()) visibleCount=1
+  else if(visibleCount>selectedCameras.size) visibleCount=selectedCameras.size
+ }
  val visibleCameras=selectedCameras.take(visibleCount)
  val players= remember(visibleCameras.map{it.id}) {
   visibleCameras.map { camera ->
