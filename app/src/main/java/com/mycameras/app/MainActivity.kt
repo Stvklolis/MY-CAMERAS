@@ -263,8 +263,10 @@ private fun securePrefs(context:Context)=try {
 
 @Composable private fun MultiCameraScreen(cameras:List<CameraEntry>){
  val context=LocalContext.current
- val players= remember(cameras.map{it.id}) {
-  cameras.map { camera ->
+ var visibleCount by remember { mutableIntStateOf(minOf(4,cameras.size).coerceAtLeast(1)) }
+ val visibleCameras=cameras.take(visibleCount)
+ val players= remember(visibleCameras.map{it.id}) {
+  visibleCameras.map { camera ->
    ExoPlayer.Builder(context).build().apply {
     if(camera.streamUrl.isNotBlank()) {
      buildCameraMediaSource(context,camera.streamUrl,camera.username,camera.password)?.let{setMediaSource(it)}
@@ -276,16 +278,31 @@ private fun securePrefs(context:Context)=try {
  DisposableEffect(players){onDispose{players.forEach{it.release()}}}
  Column(Modifier.fillMaxSize().padding(8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
   Text("Ταυτόχρονη προβολή",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
-  Text("Έως 4 κάμερες • Η ροή εξαρτάται από τη συμβατότητα RTSP.",style=MaterialTheme.typography.bodySmall)
-  val rows=(cameras.size+1)/2
+  Text("Επίλεξε πόσες κάμερες θα εμφανίζονται ταυτόχρονα.",style=MaterialTheme.typography.bodySmall)
+  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+   listOf(1,2,4).forEach { count ->
+    OutlinedButton(
+     onClick={visibleCount=count},
+     enabled=cameras.size>=count,
+     modifier=Modifier.weight(1f)
+    ){
+     Text(if(visibleCount==count)"✓ $count" else "$count")
+    }
+   }
+  }
+  if(cameras.size<visibleCount){
+   Text("Έχουν προστεθεί μόνο ${cameras.size} κάμερες.",style=MaterialTheme.typography.bodySmall)
+  }
+  val columns=if(visibleCount==1)1 else 2
+  val rows=(visibleCameras.size+columns-1)/columns
   repeat(rows){r->
    Row(Modifier.weight(1f).fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-    repeat(2){c->
-     val index=r*2+c
-     if(index<cameras.size){
+    repeat(columns){c->
+     val index=r*columns+c
+     if(index<visibleCameras.size){
       Column(Modifier.weight(1f).fillMaxHeight()){
-       Text(cameras[index].name,style=MaterialTheme.typography.labelLarge,maxLines=1)
-       if(cameras[index].streamUrl.isBlank()){
+       Text(visibleCameras[index].name,style=MaterialTheme.typography.labelLarge,maxLines=1)
+       if(visibleCameras[index].streamUrl.isBlank()){
         Card(Modifier.fillMaxSize()){Box(contentAlignment=Alignment.Center){Text("Δεν υπάρχει RTSP URL",style=MaterialTheme.typography.bodySmall)}}
        }else AndroidView(factory={ctx->PlayerView(ctx).apply{player=players[index];useController=true}},modifier=Modifier.fillMaxSize())
       }
@@ -295,7 +312,6 @@ private fun securePrefs(context:Context)=try {
   }
  }
 }
-
 
 private class CameraRecorder(context: Context, private val streamUrl: String, private val username: String, private val password: String) {
     private val libVlc = LibVLC(context.applicationContext, arrayListOf("--rtsp-tcp", "--no-video-title-show"))
