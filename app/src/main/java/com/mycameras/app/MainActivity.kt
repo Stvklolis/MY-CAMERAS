@@ -5,6 +5,12 @@ import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.Service
+import android.content.pm.ServiceInfo
+import android.os.IBinder
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import android.content.pm.PackageManager
 import android.os.Build
 import android.graphics.Bitmap
@@ -703,6 +709,85 @@ private suspend fun monitorOnvifMotion(
     }
 }
 
+class MotionMonitoringService : Service() {
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var monitoringJob: Job? = null
+    override fun onBind(intent: Intent?): IBinder? = null
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY }
+        val camera = runCatching {
+            CameraEntry(
+                id = intent?.getStringExtra(EXTRA_ID) ?: error("Missing camera ID"),
+                name = intent.getStringExtra(EXTRA_NAME) ?: error("Missing camera name"),
+                host = intent.getStringExtra(EXTRA_HOST).orEmpty(),
+                port = intent.getStringExtra(EXTRA_PORT).orEmpty(),
+                protocol = "ONVIF",
+                address = intent.getStringExtra(EXTRA_ADDRESS) ?: error("Missing ONVIF address"),
+                streamUrl = intent.getStringExtra(EXTRA_STREAM).orEmpty(),
+                username = intent.getStringExtra(EXTRA_USERNAME).orEmpty(),
+                password = intent.getStringExtra(EXTRA_PASSWORD).orEmpty()
+            )
+        }.getOrElse { stopSelf(startId); return START_NOT_STICKY }
+        createChannel()
+        val notification = Notification.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setContentTitle("MY CAMERAS · Παρακολούθηση κίνησης")
+            .setContentText("Ενεργή σύνδεση με ${camera.name}")
+            .setOngoing(true).build()
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        } else startForeground(NOTIFICATION_ID, notification)
+        if (monitoringJob?.isActive != true) {
+            monitoringJob = serviceScope.launch {
+                try { monitorOnvifMotion(camera, this@MotionMonitoringService) { } }
+                catch (_: Exception) { stopSelf(startId) }
+            }
+        }
+        return START_STICKY
+    }
+    private fun createChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.createNotificationChannel(NotificationChannel(CHANNEL, "Παρακολούθηση καμερών", NotificationManager.IMPORTANCE_LOW))
+        }
+    }
+    override fun onDestroy() {
+        monitoringJob?.cancel()
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+    companion object {
+        const val ACTION_STOP = "com.mycameras.app.STOP_MOTION_MONITOR"
+        const val CHANNEL = "camera_motion_service"
+        const val NOTIFICATION_ID = 7102
+        const val EXTRA_ID = "camera_id"
+        const val EXTRA_NAME = "camera_name"
+        const val EXTRA_HOST = "camera_host"
+        const val EXTRA_PORT = "camera_port"
+        const val EXTRA_ADDRESS = "camera_address"
+        const val EXTRA_STREAM = "camera_stream"
+        const val EXTRA_USERNAME = "camera_username"
+        const val EXTRA_PASSWORD = "camera_password"
+    }
+}
+
+private fun startMotionMonitoring(context: Context, camera: CameraEntry) {
+    val intent = Intent(context, MotionMonitoringService::class.java).apply {
+        putExtra(MotionMonitoringService.EXTRA_ID, camera.id)
+        putExtra(MotionMonitoringService.EXTRA_NAME, camera.name)
+        putExtra(MotionMonitoringService.EXTRA_HOST, camera.host)
+        putExtra(MotionMonitoringService.EXTRA_PORT, camera.port)
+        putExtra(MotionMonitoringService.EXTRA_ADDRESS, camera.address)
+        putExtra(MotionMonitoringService.EXTRA_STREAM, camera.streamUrl)
+        putExtra(MotionMonitoringService.EXTRA_USERNAME, camera.username)
+        putExtra(MotionMonitoringService.EXTRA_PASSWORD, camera.password)
+    }
+    if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
+}
+
+private fun stopMotionMonitoring(context: Context) {
+    context.stopService(Intent(context, MotionMonitoringService::class.java))
+}
 private fun containsActiveMotionEvent(xml: String): Boolean {
     val messages = Regex(
         "<(?:\\w+:)?NotificationMessage\\b[^>]*>(.*?)</(?:\\w+:)?NotificationMessage>",
