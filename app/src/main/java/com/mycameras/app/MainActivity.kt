@@ -236,8 +236,7 @@ private class CameraRecorder(context: Context, private val streamUrl: String, us
         recordingMedia.addOption(":sout-keep")
         mediaPlayer.media = recordingMedia
         recordingMedia.release()
-        media = null
-        check(mediaPlayer.play()) { "Το LibVLC δεν ξεκίνησε την εγγραφή." }
+        mediaPlayer.play()
     }
 
     fun stop() {
