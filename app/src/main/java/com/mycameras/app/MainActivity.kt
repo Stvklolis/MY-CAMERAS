@@ -510,6 +510,93 @@ private suspend fun testCameraConnection(camera: CameraEntry): String = withCont
     }
 }
 
+
+private suspend fun checkOnvifMotionSupport(camera: CameraEntry): String = withContext(Dispatchers.IO) {
+    val endpoint = camera.address.trim()
+    require(endpoint.startsWith("http://") || endpoint.startsWith("https://")) {
+        "Δεν υπάρχει έγκυρη διεύθυνση ONVIF."
+    }
+    val capabilitiesEnvelope = """<?xml version="1.0" encoding="UTF-8"?>
+        <s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"
+          xmlns:tds="http://www.onvif.org/ver10/device/wsdl">
+          ${onvifSecurityHeader(camera)}
+          <s:Body><tds:GetCapabilities><tds:Category>All</tds:Category></tds:GetCapabilities></s:Body>
+        </s:Envelope>""".trimIndent()
+    val connection = java.net.URL(endpoint).openConnection() as java.net.HttpURLConnection
+    val response = try {
+        connection.requestMethod = "POST"
+        connection.connectTimeout = 5000
+        connection.readTimeout = 7000
+        connection.doOutput = true
+        connection.setRequestProperty(
+            "Content-Type",
+            "application/soap+xml; charset=utf-8; action=\"http://www.onvif.org/ver10/device/wsdl/GetCapabilities\""
+        )
+        if (camera.username.isNotBlank()) {
+            val credentials = Base64.encodeToString(
+                "${camera.username}:${camera.password}".toByteArray(Charsets.UTF_8),
+                Base64.NO_WRAP
+            )
+            connection.setRequestProperty("Authorization", "Basic $credentials")
+        }
+        connection.outputStream.use { it.write(capabilitiesEnvelope.toByteArray(Charsets.UTF_8)) }
+        val code = connection.responseCode
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        check(code in 200..299) { "ONVIF HTTP $code: ${body.take(180)}" }
+        body
+    } finally {
+        connection.disconnect()
+    }
+    val eventsBlock = Regex(
+        "<(?:\\w+:)?Events\\b[^>]*>(.*?)</(?:\\w+:)?Events>",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    ).find(response)?.groupValues?.get(1)
+        ?: return@withContext "Η κάμερα δεν δηλώνει ONVIF Events service. Η ανίχνευση κίνησης μέσω ONVIF δεν επιβεβαιώθηκε."
+    val eventsUrl = Regex(
+        "<(?:\\w+:)?XAddr[^>]*>(.*?)</(?:\\w+:)?XAddr>",
+        RegexOption.IGNORE_CASE
+    ).find(eventsBlock)?.groupValues?.get(1)?.trim()
+        ?: return@withContext "Η κάμερα δηλώνει Events, αλλά δεν επέστρεψε διεύθυνση υπηρεσίας."
+    val eventsEnvelope = """<?xml version="1.0" encoding="UTF-8"?>
+        <s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"
+          xmlns:tev="http://www.onvif.org/ver10/events/wsdl">
+          ${onvifSecurityHeader(camera)}
+          <s:Body><tev:GetEventProperties/></s:Body>
+        </s:Envelope>""".trimIndent()
+    val eventsConnection = java.net.URL(eventsUrl).openConnection() as java.net.HttpURLConnection
+    try {
+        eventsConnection.requestMethod = "POST"
+        eventsConnection.connectTimeout = 5000
+        eventsConnection.readTimeout = 7000
+        eventsConnection.doOutput = true
+        eventsConnection.setRequestProperty(
+            "Content-Type",
+            "application/soap+xml; charset=utf-8; action=\"http://www.onvif.org/ver10/events/wsdl/GetEventProperties\""
+        )
+        if (camera.username.isNotBlank()) {
+            val credentials = Base64.encodeToString(
+                "${camera.username}:${camera.password}".toByteArray(Charsets.UTF_8),
+                Base64.NO_WRAP
+            )
+            eventsConnection.setRequestProperty("Authorization", "Basic $credentials")
+        }
+        eventsConnection.outputStream.use { it.write(eventsEnvelope.toByteArray(Charsets.UTF_8)) }
+        val code = eventsConnection.responseCode
+        val stream = if (code in 200..299) eventsConnection.inputStream else eventsConnection.errorStream
+        val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        check(code in 200..299) { "Events HTTP $code: ${body.take(180)}" }
+        val mentionsMotion = Regex("Motion|CellMotion|IsMotion", RegexOption.IGNORE_CASE).containsMatchIn(body)
+        if (mentionsMotion) {
+            "Η κάμερα παρέχει ONVIF Events και αναφέρει συμβάντα κίνησης. Απαιτείται δοκιμή πραγματικής ειδοποίησης."
+        } else {
+            "Η κάμερα παρέχει ONVIF Events, αλλά δεν εντοπίστηκε σαφές συμβάν κίνησης στις δηλωμένες ιδιότητες."
+        }
+    } finally {
+        eventsConnection.disconnect()
+    }
+}
+
 @Composable private fun LiveCameraScreen(camera:CameraEntry, snapshotFolder:String?){
  var error by remember{mutableStateOf("")}
  var connectionStatus by remember{mutableStateOf("Αναμονή σύνδεσης")}
@@ -609,6 +696,28 @@ private suspend fun testCameraConnection(camera: CameraEntry): String = withCont
     if(recordingMessage.isNotBlank()) Text(recordingMessage,style=MaterialTheme.typography.bodySmall,color=if(recordingMessage.startsWith("Αποτυχία"))MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary)
    }
    if(camera.protocol=="ONVIF" && camera.address.isNotBlank()) {
+    var motionCheckMessage by remember(camera.id){mutableStateOf("")}
+    var checkingMotion by remember(camera.id){mutableStateOf(false)}
+    OutlinedButton(
+     onClick={
+      checkingMotion=true
+      motionCheckMessage="Έλεγχος ONVIF Events…"
+      exportScope.launch {
+       motionCheckMessage=runCatching { checkOnvifMotionSupport(camera) }
+        .getOrElse { "Αποτυχία ελέγχου συμβάντων: ${it.message ?: "Άγνωστο σφάλμα"}" }
+       checkingMotion=false
+      }
+     },
+     enabled=!checkingMotion,
+     modifier=Modifier.fillMaxWidth()
+    ) {
+     if(checkingMotion) CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)
+     else Icon(Icons.Default.Sensors,null)
+     Spacer(Modifier.width(8.dp))
+     Text(if(checkingMotion) "Έλεγχος…" else "Έλεγχος υποστήριξης κίνησης")
+    }
+    if(motionCheckMessage.isNotBlank()) Text(motionCheckMessage,style=MaterialTheme.typography.bodySmall)
+
     var ptzMessage by remember(camera.id){mutableStateOf("Έλεγχος PTZ μέσω ONVIF")}
     val ptzScope= rememberCoroutineScope()
     fun move(pan:Float,tilt:Float,zoom:Float=0f,stop:Boolean=false) {
