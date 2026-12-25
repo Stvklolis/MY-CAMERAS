@@ -931,47 +931,27 @@ private fun showMotionNotification(context: Context, camera: CameraEntry) {
      ActivityResultContracts.RequestPermission()
     ) { granted ->
      if(granted) {
-      motionMonitorJob=exportScope.launch {
-       monitoringMotion=true
-       try {
-        monitorOnvifMotion(camera,appContext) { status -> motionMonitorMessage=status }
-
-       } catch(e:Exception) {
-        motionMonitorMessage="Η παρακολούθηση σταμάτησε: ${e.message ?: "Σφάλμα ONVIF"}"
-       } finally {
-        monitoringMotion=false
-        motionMonitorJob=null
-       }
-      }
-     } else motionMonitorMessage="Δεν δόθηκε άδεια ειδοποιήσεων Android."
+      runCatching { startMotionMonitoring(appContext,camera) }
+       .onSuccess { monitoringMotion=true; motionMonitorMessage="Παρακολούθηση στο παρασκήνιο ενεργοποιήθηκε." }
+       .onFailure { motionMonitorMessage="Αποτυχία εκκίνησης: ${it.message}" }
+     }
     }
-    DisposableEffect(camera.id) { onDispose { motionMonitorJob?.cancel() } }
-    OutlinedButton(
+        OutlinedButton(
      onClick={
       if(monitoringMotion) {
-       motionMonitorJob?.cancel()
-       motionMonitorJob=null
+       stopMotionMonitoring(appContext)
        monitoringMotion=false
        motionMonitorMessage="Η παρακολούθηση σταμάτησε."
       } else if(Build.VERSION.SDK_INT>=33 &&
        appContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) {
        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
       } else {
-       motionMonitorJob=exportScope.launch {
-        monitoringMotion=true
-        try {
-        monitorOnvifMotion(camera,appContext) { status -> motionMonitorMessage=status }
-
-        } catch(e:Exception) {
-         motionMonitorMessage="Η παρακολούθηση σταμάτησε: ${e.message ?: "Σφάλμα ONVIF"}"
-        } finally {
-         monitoringMotion=false
-         motionMonitorJob=null
-        }
-       }
+       runCatching { startMotionMonitoring(appContext,camera) }
+        .onSuccess { monitoringMotion=true; motionMonitorMessage="Παρακολούθηση στο παρασκήνιο ενεργοποιήθηκε." }
+        .onFailure { motionMonitorMessage="Αποτυχία εκκίνησης: ${it.message}" }
       }
      },
-     enabled=monitoringMotion || !checkingMotion,
+     enabled=!checkingMotion,
      modifier=Modifier.fillMaxWidth()
     ) {
      Icon(if(monitoringMotion) Icons.Default.Stop else Icons.Default.NotificationsActive,null)
