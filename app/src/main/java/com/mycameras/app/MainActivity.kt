@@ -454,7 +454,26 @@ private fun recordingsDirectory(context: Context): File {
      }
     }
    },
-   confirmButton={TextButton(onClick={showRecordings=false}){Text("Κλείσιμο")}}
+   confirmButton={
+    Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+     if (!snapshotFolder.isNullOrBlank()) {
+      TextButton(onClick={
+       val filesToExport = recordings.toList()
+       showRecordings = false
+       scope.launch {
+        val result = withContext(Dispatchers.IO) {
+         runCatching {
+          filesToExport.forEach { exportRecordingToFolder(appContext, it, snapshotFolder) }
+          "Αντιγράφηκαν ${filesToExport.size} εγγραφές στον επιλεγμένο φάκελο."
+         }.getOrElse { "Αποτυχία εξαγωγής εγγραφών: ${it.message}" }
+        }
+        recordingMessage = result
+       }
+      }, enabled=recordings.isNotEmpty()) { Text("Εξαγωγή όλων") }
+     }
+     TextButton(onClick={showRecordings=false}){Text("Κλείσιμο")}
+    }
+   }
   )
   playbackFile?.let { file -> RecordingPlaybackDialog(file,onDismiss={playbackFile=null}) }
 }
