@@ -60,6 +60,7 @@ private fun securePrefs(context:Context)=try {
  var dark by remember{mutableStateOf(prefs.getBoolean("dark",true))}
  var tab by remember{mutableIntStateOf(0)}
  var showAdd by remember{mutableStateOf(false)}
+ var editing by remember{mutableStateOf<CameraEntry?>(null)}
  var cameras by remember{mutableStateOf(loadCameras(prefs.getString("cameras","[]")?:"[]"))}
  var selected by remember{mutableStateOf<CameraEntry?>(null)}
  var multiView by remember{mutableStateOf(false)}
@@ -93,11 +94,12 @@ private fun securePrefs(context:Context)=try {
       discovered.forEach{d->Card(Modifier.fillMaxWidth().padding(vertical=3.dp)){Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.CameraAlt,null);Column(Modifier.weight(1f).padding(horizontal=8.dp)){Text(d.name,fontWeight=FontWeight.SemiBold);Text(d.host,style=MaterialTheme.typography.bodySmall)};TextButton(onClick={if(cameras.none{it.host==d.host}){cameras=cameras+d.copy(streamUrl="");prefs.edit().putString("cameras",saveCameras(cameras)).apply()}}){Text("Προσθήκη")}}}}
       Spacer(Modifier.height(8.dp))
       if(cameras.isEmpty()) Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(18.dp)){Column(Modifier.padding(20.dp),horizontalAlignment=Alignment.CenterHorizontally){Icon(Icons.Default.Videocam,null,Modifier.size(40.dp));Text("Δεν έχεις προσθέσει κάμερες",fontWeight=FontWeight.SemiBold);Text("Πάτησε + για να καταχωρίσεις τη διεύθυνση RTSP.",style=MaterialTheme.typography.bodySmall)}}
-      else LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)){items(cameras,key={it.id}){c->Card(Modifier.fillMaxWidth()){Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Videocam,null);Column(Modifier.weight(1f).padding(horizontal=10.dp)){Text(c.name,fontWeight=FontWeight.SemiBold);Text("${c.host} · ${c.protocol}",style=MaterialTheme.typography.bodySmall);Text(if(c.streamUrl.isBlank())"Χρειάζεται διεύθυνση ροής RTSP" else "Έτοιμη για σύνδεση",style=MaterialTheme.typography.labelSmall)};IconButton(onClick={selected=c}){Icon(Icons.Default.PlayCircle,"Προβολή")};IconButton(onClick={cameras=cameras.filterNot{it.id==c.id};prefs.edit().putString("cameras",saveCameras(cameras)).apply()}){Icon(Icons.Default.Delete,"Διαγραφή")}}}}}
+      else LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)){items(cameras,key={it.id}){c->Card(Modifier.fillMaxWidth()){Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Videocam,null);Column(Modifier.weight(1f).padding(horizontal=10.dp)){Text(c.name,fontWeight=FontWeight.SemiBold);Text("${c.host} · ${c.protocol}",style=MaterialTheme.typography.bodySmall);Text(if(c.streamUrl.isBlank())"Χρειάζεται διεύθυνση ροής RTSP" else "Έτοιμη για σύνδεση",style=MaterialTheme.typography.labelSmall)};IconButton(onClick={editing=c}){Icon(Icons.Default.Edit,"Επεξεργασία")};IconButton(onClick={selected=c}){Icon(Icons.Default.PlayCircle,"Προβολή")};IconButton(onClick={cameras=cameras.filterNot{it.id==c.id};prefs.edit().putString("cameras",saveCameras(cameras)).apply()}){Icon(Icons.Default.Delete,"Διαγραφή")}}}}}
     }
    }
   }
   if(showAdd) AddCameraDialog(onDismiss={showAdd=false}){c->cameras=cameras+c;prefs.edit().putString("cameras",saveCameras(cameras)).apply();showAdd=false}
+  editing?.let { old -> AddCameraDialog(initial=old,onDismiss={editing=null}){updated->cameras=cameras.map{if(it.id==old.id)updated else it};prefs.edit().putString("cameras",saveCameras(cameras)).apply();editing=null} }
  }
 }
 
@@ -169,10 +171,10 @@ private fun securePrefs(context:Context)=try {
  }
 }
 
-@Composable private fun AddCameraDialog(onDismiss:()->Unit,onSave:(CameraEntry)->Unit){
- var name by remember{mutableStateOf("")};var host by remember{mutableStateOf("")};var port by remember{mutableStateOf("554")}
- var stream by remember{mutableStateOf("")};var user by remember{mutableStateOf("")};var pass by remember{mutableStateOf("")}
- AlertDialog(onDismissRequest=onDismiss,title={Text("Προσθήκη κάμερας")},text={Column(verticalArrangement=Arrangement.spacedBy(7.dp)){
+@Composable private fun AddCameraDialog(initial:CameraEntry?=null,onDismiss:()->Unit,onSave:(CameraEntry)->Unit){
+ var name by remember(initial?.id){mutableStateOf(initial?.name?: "")};var host by remember(initial?.id){mutableStateOf(initial?.host?: "")};var port by remember(initial?.id){mutableStateOf(initial?.port?: "554")}
+ var stream by remember(initial?.id){mutableStateOf(initial?.streamUrl?: "")};var user by remember(initial?.id){mutableStateOf(initial?.username?: "")};var pass by remember(initial?.id){mutableStateOf(initial?.password?: "")}
+ AlertDialog(onDismissRequest=onDismiss,title={Text(if(initial==null)"Προσθήκη κάμερας" else "Επεξεργασία κάμερας")},text={Column(verticalArrangement=Arrangement.spacedBy(7.dp)){
   OutlinedTextField(name,{name=it},label={Text("Όνομα κάμερας")},singleLine=true)
   OutlinedTextField(host,{host=it},label={Text("IP ή όνομα συσκευής")},singleLine=true)
   OutlinedTextField(port,{port=it},label={Text("Θύρα RTSP")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))
@@ -180,7 +182,7 @@ private fun securePrefs(context:Context)=try {
   OutlinedTextField(user,{user=it},label={Text("Όνομα χρήστη (αν υπάρχει)")},singleLine=true)
   OutlinedTextField(pass,{pass=it},label={Text("Κωδικός (αν υπάρχει)")},singleLine=true,visualTransformation=PasswordVisualTransformation())
   Text("Αν δεν γνωρίζεις τη διεύθυνση RTSP, θα χρειαστεί να τη βρούμε από το μοντέλο της κάμερας.",style=MaterialTheme.typography.bodySmall)
- }},confirmButton={TextButton(enabled=name.isNotBlank()&&host.isNotBlank(),onClick={onSave(CameraEntry(name=name.trim(),host=host.trim(),port=port.trim(),protocol="RTSP",streamUrl=stream.trim(),username=user.trim(),password=pass))}){Text("Αποθήκευση")}},dismissButton={TextButton(onClick=onDismiss){Text("Άκυρο")}})
+ }},confirmButton={TextButton(enabled=name.isNotBlank()&&host.isNotBlank(),onClick={onSave(CameraEntry(id=initial?.id?:UUID.randomUUID().toString(),name=name.trim(),host=host.trim(),port=port.trim(),protocol=initial?.protocol?:"RTSP",address=initial?.address?:"",streamUrl=stream.trim(),username=user.trim(),password=pass))}){Text("Αποθήκευση")}},dismissButton={TextButton(onClick=onDismiss){Text("Άκυρο")}})
 }
 
 private suspend fun discoverOnvif(context:Context):List<CameraEntry> = withContext(Dispatchers.IO){
