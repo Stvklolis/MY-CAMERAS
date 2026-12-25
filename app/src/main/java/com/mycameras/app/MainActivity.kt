@@ -223,7 +223,7 @@ private fun securePrefs(context:Context)=try {
       Text("MY CAMERAS · 0.6.2",style=MaterialTheme.typography.labelSmall)
     }
     multiView -> MultiCameraScreen(cameras)
-    selected!=null -> LiveCameraScreen(selected!!, snapshotFolder)
+    selected!=null -> LiveCameraScreen(selected!!, snapshotFolder, retentionDays, maxStorageGb)
     else -> Column(Modifier.padding(pad).fillMaxSize().padding(16.dp)){
       Text("Οι κάμερές μου",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
       Text("RTSP · HTTP/HTTPS · HLS · DASH · ONVIF discovery",style=MaterialTheme.typography.bodyMedium)
@@ -857,7 +857,7 @@ private fun showMotionNotification(context: Context, camera: CameraEntry) {
     )
 }
 
-@Composable private fun LiveCameraScreen(camera:CameraEntry, snapshotFolder:String?){
+@Composable private fun LiveCameraScreen(camera:CameraEntry, snapshotFolder:String?, retentionDays:Int, maxStorageGb:Int){
  var error by remember{mutableStateOf("")}
  var connectionStatus by remember{mutableStateOf("Αναμονή σύνδεσης")}
  var testMessage by remember(camera.id){mutableStateOf("")}
@@ -869,6 +869,7 @@ private fun showMotionNotification(context: Context, camera: CameraEntry) {
  val exportScope=rememberCoroutineScope()
  var recordings by remember(camera.id){mutableStateOf(recordingsDirectory(appContext).listFiles()?.filter{it.isFile && it.extension.equals("ts",true)}?.sortedByDescending{it.lastModified()}.orEmpty())}
  var activeRecorder by remember(camera.id){mutableStateOf<CameraRecorder?>(null)}
+ var activeRecordingFile by remember(camera.id){mutableStateOf<File?>(null)}
  var playbackFile by remember{mutableStateOf<File?>(null)}
  DisposableEffect(camera.id) { onDispose { runCatching { activeRecorder?.stop(); activeRecorder?.release() }; activeRecorder=null } }
  var retryAttempt by remember{mutableIntStateOf(0)}
@@ -923,25 +924,28 @@ private fun showMotionNotification(context: Context, camera: CameraEntry) {
         val output=File(folder,"REC-${System.currentTimeMillis()}.ts")
         val recorder=CameraRecorder(appContext,camera.streamUrl,camera.username,camera.password)
         recorder.start(output)
+        activeRecordingFile=output
         activeRecorder=recorder
         isRecording=true
         recordingMessage="Η εγγραφή ξεκίνησε. Η κάμερα πρέπει να επιτρέπει δεύτερη σύνδεση RTSP."
        }.onFailure { recordingMessage="Αποτυχία έναρξης εγγραφής: ${it.message}" }
       } else {
        val stoppedRecorder = activeRecorder
+       val completedFile = activeRecordingFile
        runCatching {
         stoppedRecorder?.stop()
         stoppedRecorder?.release()
-        val latest = recordingsDirectory(appContext).listFiles()
-         ?.filter { it.isFile && it.extension.equals("ts", true) }
-         ?.maxByOrNull { it.lastModified() }
-        recordingMessage = if (latest != null) {
-         exportRecordingToFolder(appContext, latest, snapshotFolder)
+        recordingMessage = if (completedFile != null && completedFile.isFile && completedFile.length() > 0L) {
+         val exportResult = exportRecordingToFolder(appContext, completedFile, snapshotFolder)
+         val cleanupResult = cleanupOldRecordings(appContext, retentionDays, maxStorageGb)
+         "$exportResult $cleanupResult"
         } else {
-         "Η εγγραφή σταμάτησε, αλλά δεν δημιουργήθηκε αρχείο βίντεο."
+         completedFile?.delete()
+         "Η εγγραφή σταμάτησε, αλλά δεν δημιουργήθηκε έγκυρο αρχείο βίντεο."
         }
-       }.onFailure { recordingMessage = "Η εγγραφή σταμάτησε. Αποτυχία αντιγραφής: ${it.message}" }
+       }.onFailure { recordingMessage = "Η εγγραφή σταμάτησε. Αποτυχία αποθήκευσης: ${it.message}" }
        activeRecorder=null
+       activeRecordingFile=null
        isRecording=false
        recordings=recordingsDirectory(appContext).listFiles()?.filter{it.isFile && it.extension.equals("ts",true)}?.sortedByDescending{it.lastModified()}.orEmpty()
       }
