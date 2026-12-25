@@ -217,6 +217,45 @@ private fun securePrefs(context:Context)=try {
  }
 }
 
+
+private class CameraRecorder(context: Context, private val streamUrl: String, username: String, password: String) {
+    private val libVlc = LibVLC(context.applicationContext, arrayListOf("--rtsp-tcp", "--no-video-title-show"))
+    private val mediaPlayer = MediaPlayer(libVlc)
+    private var media: Media? = null
+
+    fun start(output: File) {
+        require(streamUrl.startsWith("rtsp://", ignoreCase = true)) {
+            "Η εγγραφή είναι διαθέσιμη προς το παρόν μόνο για RTSP."
+        }
+        val sourceUrl = if (username.isNotBlank() && !streamUrl.substringAfter("://").substringBefore("/").contains("@")) {
+            "rtsp://${Uri.encode(username)}:${Uri.encode(password)}@${streamUrl.removePrefix("rtsp://")}"
+        } else streamUrl
+        val recordingMedia = Media(libVlc, Uri.parse(sourceUrl))
+        recordingMedia.addOption(":rtsp-tcp")
+        recordingMedia.addOption(":sout=#std{access=file,mux=ts,dst=${output.absolutePath}}")
+        recordingMedia.addOption(":sout-keep")
+        mediaPlayer.media = recordingMedia
+        recordingMedia.release()
+        media = null
+        check(mediaPlayer.play()) { "Το LibVLC δεν ξεκίνησε την εγγραφή." }
+    }
+
+    fun stop() {
+        mediaPlayer.stop()
+    }
+
+    fun release() {
+        runCatching { mediaPlayer.stop() }
+        mediaPlayer.release()
+        libVlc.release()
+    }
+}
+
+private fun recordingsDirectory(context: Context): File {
+    val root = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: context.filesDir
+    return File(root, "MY-CAMERAS").apply { if (!exists()) mkdirs() }
+}
+
 @Composable private fun LiveCameraScreen(camera:CameraEntry, snapshotFolder:String?){
  var error by remember{mutableStateOf("")}
  var connectionStatus by remember{mutableStateOf("Αναμονή σύνδεσης")}
