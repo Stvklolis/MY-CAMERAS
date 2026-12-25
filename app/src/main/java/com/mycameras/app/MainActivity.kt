@@ -1,6 +1,7 @@
 package com.mycameras.app
 
 import android.content.Context
+import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -8,9 +9,6 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -21,7 +19,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.rtsp.RtspMediaSource
+import androidx.media3.ui.PlayerView
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -34,39 +41,101 @@ import java.net.InetSocketAddress
 import java.net.SocketTimeoutException
 import java.util.UUID
 
-private data class CameraEntry(val name:String,val host:String,val port:String,val protocol:String,val address:String="")
-class MainActivity:ComponentActivity(){ override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);setContent{MyCamerasApp(this)}} }
+private data class CameraEntry(
+ val id:String=UUID.randomUUID().toString(), val name:String, val host:String, val port:String,
+ val protocol:String, val address:String="", val streamUrl:String="", val username:String="", val password:String=""
+)
+class MainActivity:ComponentActivity(){
+ override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);setContent{MyCamerasApp(this)}}
+}
+private fun securePrefs(context:Context)=try {
+ val key=MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
+ EncryptedSharedPreferences.create(context,"my_cameras_secure",key,EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM)
+} catch(_:Exception) { context.getSharedPreferences("my_cameras_secure_fallback",Context.MODE_PRIVATE) }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun MyCamerasApp(context:Context){
- val prefs=remember{context.getSharedPreferences("my_cameras",Context.MODE_PRIVATE)}
- var dark by remember{mutableStateOf(prefs.getBoolean("dark",true))}; var grid by remember{mutableStateOf(prefs.getBoolean("grid",true))}
- var tab by remember{mutableIntStateOf(0)}; var showAdd by remember{mutableStateOf(false)}
+ val prefs= remember{securePrefs(context)}
+ var dark by remember{mutableStateOf(prefs.getBoolean("dark",true))}
+ var tab by remember{mutableIntStateOf(0)}
+ var showAdd by remember{mutableStateOf(false)}
  var cameras by remember{mutableStateOf(loadCameras(prefs.getString("cameras","[]")?:"[]"))}
- var discovered by remember{mutableStateOf<List<CameraEntry>>(emptyList())}; var scanning by remember{mutableStateOf(false)}
- var message by remember{mutableStateOf("Αναζήτησε συμβατές κάμερες στο Wi-Fi σου.")}; val scope= rememberCoroutineScope()
+ var selected by remember{mutableStateOf<CameraEntry?>(null)}
+ var discovered by remember{mutableStateOf<List<CameraEntry>>(emptyList())}
+ var scanning by remember{mutableStateOf(false)}
+ var message by remember{mutableStateOf("Πρόσθεσε κάμερα με RTSP ή αναζήτησε συσκευές ONVIF στο Wi-Fi.")}
+ val scope= rememberCoroutineScope()
  MaterialTheme(colorScheme=if(dark) darkColorScheme() else lightColorScheme()){
-  Scaffold(topBar={TopAppBar(title={Column{Text("MY CAMERAS",fontWeight=FontWeight.Bold);Text("Ενιαίος έλεγχος καμερών",style=MaterialTheme.typography.labelSmall)}},actions={IconButton(onClick={grid=!grid;prefs.edit().putBoolean("grid",grid).apply()}){Icon(if(grid)Icons.Default.List else Icons.Default.GridView,"Αλλαγή προβολής")}})},
-   bottomBar={NavigationBar{NavigationBarItem(tab==0,{tab=0},{Icon(Icons.Default.CameraAlt,null)},label={Text("Κάμερες")});NavigationBarItem(tab==1,{tab=1},{Icon(Icons.Default.Settings,null)},label={Text("Ρυθμίσεις")})}},
-   floatingActionButton={if(tab==0)FloatingActionButton(onClick={showAdd=true}){Icon(Icons.Default.Add,"Προσθήκη")}}){pad->
-    if(tab==0) Column(Modifier.padding(pad).fillMaxSize().padding(16.dp)){
-     Text("Οι κάμερές μου",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
-     Text("Αναζήτηση ONVIF και χειροκίνητη προσθήκη.",style=MaterialTheme.typography.bodyMedium)
-     Spacer(Modifier.height(12.dp))
-     Button(onClick={scanning=true;message="Αναζήτηση ONVIF στο τοπικό Wi-Fi…";scope.launch{val r=withContext(Dispatchers.IO){discoverOnvif(context)};discovered=r;scanning=false;message=if(r.isEmpty())"Δεν βρέθηκαν συσκευές ONVIF. Δοκίμασε χειροκίνητη προσθήκη." else "Βρέθηκαν ${r.size} συσκευές ONVIF."}},enabled=!scanning,modifier=Modifier.fillMaxWidth()) {if(scanning)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp) else Icon(Icons.Default.Search,null);Spacer(Modifier.width(8.dp));Text(if(scanning)"Αναζήτηση…" else "Αναζήτηση καμερών στο Wi-Fi")}
-     Text(message,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.secondary,modifier=Modifier.padding(vertical=8.dp))
-     if(discovered.isNotEmpty()){Text("Συσκευές που εντοπίστηκαν",fontWeight=FontWeight.SemiBold);discovered.forEach{d->Card(Modifier.fillMaxWidth().padding(vertical=3.dp)){Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.CameraAlt,null);Spacer(Modifier.width(8.dp));Column(Modifier.weight(1f)){Text(d.name,fontWeight=FontWeight.SemiBold);Text(d.host,style=MaterialTheme.typography.bodySmall);if(d.address.isNotBlank())Text(d.address,style=MaterialTheme.typography.labelSmall,maxLines=2)};TextButton(onClick={if(cameras.none{it.host==d.host}){cameras=cameras+d;prefs.edit().putString("cameras",saveCameras(cameras)).apply()}}){Text("Προσθήκη")}}}}}
-     Spacer(Modifier.height(8.dp));Row(verticalAlignment=Alignment.CenterVertically){Text("Αποθηκευμένες κάμερες",fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f));Text(if(grid)"Πλέγμα" else "Λίστα",style=MaterialTheme.typography.labelSmall)}
-     if(cameras.isEmpty()) Card(shape=RoundedCornerShape(18.dp),modifier=Modifier.fillMaxWidth().padding(top=8.dp)){Column(Modifier.padding(20.dp),horizontalAlignment=Alignment.CenterHorizontally){Icon(Icons.Default.CameraAlt,null,modifier=Modifier.size(38.dp));Text("Δεν έχεις προσθέσει κάμερες",fontWeight=FontWeight.SemiBold);Text("Η αναζήτηση εντοπίζει μόνο συσκευές που απαντούν στο ONVIF. Δεν εντοπίζονται όλες οι Wi-Fi κάμερες.",style=MaterialTheme.typography.bodySmall);OutlinedButton(onClick={showAdd=true}){Text("Χειροκίνητη προσθήκη")}}}
-     else if(grid) LazyVerticalGrid(columns=GridCells.Fixed(2),verticalArrangement=Arrangement.spacedBy(8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){gridItems(cameras){c->Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){Icon(Icons.Default.Videocam,null);Text(c.name,fontWeight=FontWeight.SemiBold);Text("${c.host}:${c.port}",style=MaterialTheme.typography.bodySmall);Text(c.protocol,style=MaterialTheme.typography.labelSmall);Text("Δεν έχει συνδεθεί ακόμη",style=MaterialTheme.typography.labelSmall);TextButton(onClick={cameras=cameras-c;prefs.edit().putString("cameras",saveCameras(cameras)).apply()}){Icon(Icons.Default.Delete,null);Text("Διαγραφή")}}}}}
-     else LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)){items(cameras){c->Card(Modifier.fillMaxWidth()){Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Videocam,null);Spacer(Modifier.width(10.dp));Column(Modifier.weight(1f)){Text(c.name,fontWeight=FontWeight.SemiBold);Text("${c.host}:${c.port} · ${c.protocol}",style=MaterialTheme.typography.bodySmall);Text("Αποθηκευμένη · η ζωντανή εικόνα δεν είναι ακόμη ενεργή",style=MaterialTheme.typography.labelSmall)};IconButton(onClick={cameras=cameras-c;prefs.edit().putString("cameras",saveCameras(cameras)).apply()}){Icon(Icons.Default.Delete,"Διαγραφή")}}}}}
-    }else Column(Modifier.padding(pad).fillMaxSize().padding(16.dp)){Text("Ρυθμίσεις",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold);Card{Row(Modifier.fillMaxWidth().padding(16.dp),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Εμφάνιση",fontWeight=FontWeight.SemiBold);Text(if(dark)"Σκούρο θέμα" else "Ανοιχτό θέμα",style=MaterialTheme.typography.bodySmall)};Switch(dark,{dark=it;prefs.edit().putBoolean("dark",it).apply()})}};Spacer(Modifier.height(12.dp));Text("MY CAMERAS · 0.2.0",style=MaterialTheme.typography.bodySmall);Text("Αυτή η έκδοση περιλαμβάνει αναζήτηση ONVIF. Η ζωντανή εικόνα, PTZ, ήχος και απομακρυσμένη πρόσβαση θα προστεθούν σε επόμενα στάδια.",style=MaterialTheme.typography.bodySmall)}
+  Scaffold(topBar={TopAppBar(title={Column{Text("MY CAMERAS",fontWeight=FontWeight.Bold);Text("Κέντρο παρακολούθησης",style=MaterialTheme.typography.labelSmall)}},navigationIcon={if(selected!=null)IconButton(onClick={selected=null}){Icon(Icons.Default.ArrowBack,"Πίσω")}},actions={IconButton(onClick={tab=1;selected=null}){Icon(Icons.Default.Settings,"Ρυθμίσεις")}})},
+   bottomBar={NavigationBar{NavigationBarItem(tab==0,{tab=0;selected=null},{Icon(Icons.Default.Videocam,null)},label={Text("Κάμερες")});NavigationBarItem(tab==1,{tab=1;selected=null},{Icon(Icons.Default.Settings,null)},label={Text("Ρυθμίσεις")})}},
+   floatingActionButton={if(tab==0&&selected==null)FloatingActionButton(onClick={showAdd=true}){Icon(Icons.Default.Add,"Προσθήκη")}}){pad->
+   when {
+    tab==1 -> Column(Modifier.padding(pad).fillMaxSize().padding(16.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
+      Text("Ρυθμίσεις",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
+      Card { Row(Modifier.fillMaxWidth().padding(16.dp),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Σκούρο θέμα");Text("Αλλαγή εμφάνισης",style=MaterialTheme.typography.bodySmall)};Switch(dark,{dark=it;prefs.edit().putBoolean("dark",it).apply()})} }
+      Text("Ασφάλεια: τα στοιχεία σύνδεσης αποθηκεύονται τοπικά σε κρυπτογραφημένες προτιμήσεις Android (με εφεδρική αποθήκευση αν η συσκευή δεν υποστηρίζει την κρυπτογράφηση).",style=MaterialTheme.typography.bodyMedium)
+      Text("Η πρόσβαση εκτός σπιτιού, ειδοποιήσεις κίνησης και PTZ απαιτούν έλεγχο συμβατότητας ανά μοντέλο κάμερας.",style=MaterialTheme.typography.bodySmall)
+      Text("MY CAMERAS · 0.3.0",style=MaterialTheme.typography.labelSmall)
+    }
+    selected!=null -> LiveCameraScreen(selected!!)
+    else -> Column(Modifier.padding(pad).fillMaxSize().padding(16.dp)){
+      Text("Οι κάμερές μου",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
+      Text("Ζωντανή προβολή RTSP και αναζήτηση ONVIF.",style=MaterialTheme.typography.bodyMedium)
+      Spacer(Modifier.height(10.dp))
+      Button(onClick={scanning=true;message="Αναζήτηση ONVIF στο τοπικό Wi-Fi…";scope.launch{val r=withContext(Dispatchers.IO){discoverOnvif(context)};discovered=r;scanning=false;message=if(r.isEmpty())"Δεν βρέθηκαν ONVIF συσκευές. Μπορείς να προσθέσεις κάμερα χειροκίνητα." else "Βρέθηκαν ${r.size} συσκευές."}},enabled=!scanning,modifier=Modifier.fillMaxWidth()){
+       if(scanning)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp) else Icon(Icons.Default.Search,null);Spacer(Modifier.width(8.dp));Text(if(scanning)"Αναζήτηση…" else "Αναζήτηση καμερών στο Wi-Fi")
+      }
+      Text(message,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.secondary,modifier=Modifier.padding(vertical=8.dp))
+      discovered.forEach{d->Card(Modifier.fillMaxWidth().padding(vertical=3.dp)){Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.CameraAlt,null);Column(Modifier.weight(1f).padding(horizontal=8.dp)){Text(d.name,fontWeight=FontWeight.SemiBold);Text(d.host,style=MaterialTheme.typography.bodySmall)};TextButton(onClick={if(cameras.none{it.host==d.host}){cameras=cameras+d.copy(streamUrl="");prefs.edit().putString("cameras",saveCameras(cameras)).apply()}}){Text("Προσθήκη")}}}}
+      Spacer(Modifier.height(8.dp))
+      if(cameras.isEmpty()) Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(18.dp)){Column(Modifier.padding(20.dp),horizontalAlignment=Alignment.CenterHorizontally){Icon(Icons.Default.Videocam,null,Modifier.size(40.dp));Text("Δεν έχεις προσθέσει κάμερες",fontWeight=FontWeight.SemiBold);Text("Πάτησε + για να καταχωρίσεις τη διεύθυνση RTSP.",style=MaterialTheme.typography.bodySmall)}}
+      else LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)){items(cameras,key={it.id}){c->Card(Modifier.fillMaxWidth()){Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Videocam,null);Column(Modifier.weight(1f).padding(horizontal=10.dp)){Text(c.name,fontWeight=FontWeight.SemiBold);Text("${c.host} · ${c.protocol}",style=MaterialTheme.typography.bodySmall);Text(if(c.streamUrl.isBlank())"Χρειάζεται διεύθυνση ροής RTSP" else "Έτοιμη για σύνδεση",style=MaterialTheme.typography.labelSmall)};IconButton(onClick={selected=c}){Icon(Icons.Default.PlayCircle,"Προβολή")};IconButton(onClick={cameras=cameras.filterNot{it.id==c.id};prefs.edit().putString("cameras",saveCameras(cameras)).apply()}){Icon(Icons.Default.Delete,"Διαγραφή")}}}}}
+    }
+   }
   }
-  if(showAdd)AddCameraDialog({showAdd=false}){c->cameras=cameras+c;prefs.edit().putString("cameras",saveCameras(cameras)).apply();showAdd=false}
+  if(showAdd) AddCameraDialog(onDismiss={showAdd=false}){c->cameras=cameras+c;prefs.edit().putString("cameras",saveCameras(cameras)).apply();showAdd=false}
  }
 }
 
-@Composable private fun AddCameraDialog(onDismiss:()->Unit,onSave:(CameraEntry)->Unit){var name by remember{mutableStateOf("")};var host by remember{mutableStateOf("")};var port by remember{mutableStateOf("554")};var protocol by remember{mutableStateOf("RTSP")};AlertDialog(onDismissRequest=onDismiss,title={Text("Χειροκίνητη προσθήκη")},text={Column(verticalArrangement=Arrangement.spacedBy(7.dp)){OutlinedTextField(name,{name=it},label={Text("Όνομα κάμερας")},singleLine=true);OutlinedTextField(host,{host=it},label={Text("IP ή διεύθυνση")},singleLine=true);OutlinedTextField(port,{port=it},label={Text("Θύρα")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number));Row{FilterChip(protocol=="RTSP",{protocol="RTSP"},label={Text("RTSP")});Spacer(Modifier.width(8.dp));FilterChip(protocol=="ONVIF",{protocol="ONVIF"},label={Text("ONVIF")})}}},confirmButton={TextButton(enabled=name.isNotBlank()&&host.isNotBlank()&&port.isNotBlank(),onClick={onSave(CameraEntry(name.trim(),host.trim(),port.trim(),protocol))}){Text("Αποθήκευση")}},dismissButton={TextButton(onClick=onDismiss){Text("Άκυρο")}})}
+@Composable private fun LiveCameraScreen(camera:CameraEntry){
+ var error by remember{mutableStateOf("")}
+ val player= remember(camera.id){
+  ExoPlayer.Builder(androidx.compose.ui.platform.LocalContext.current).build().apply {
+   val raw=camera.streamUrl.trim()
+   if(raw.isNotBlank()){
+    val uri=if(camera.username.isNotBlank()&&!raw.contains("@")&&raw.startsWith("rtsp://")) {
+     val rest=raw.removePrefix("rtsp://");Uri.parse("rtsp://${Uri.encode(camera.username)}:${Uri.encode(camera.password)}@${rest}")
+    } else Uri.parse(raw)
+    setMediaSource(RtspMediaSource.Factory().setForceUseRtpTcp(true).createMediaSource(MediaItem.fromUri(uri)))
+    prepare();playWhenReady=true
+   }
+   addListener(object:Player.Listener{override fun onPlayerError(e:androidx.media3.common.PlaybackException){error=e.message?: "Αποτυχία σύνδεσης RTSP"}})
+  }
+ }
+ DisposableEffect(player){onDispose{player.release()}}
+ Column(Modifier.fillMaxSize().padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+  Text(camera.name,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
+  if(camera.streamUrl.isBlank()) {
+   Card(Modifier.fillMaxWidth()){Column(Modifier.padding(18.dp)){Text("Δεν έχει οριστεί διεύθυνση RTSP.");Text("Άνοιξε επεξεργασία κάμερας και πρόσθεσε το πλήρες RTSP URL.",style=MaterialTheme.typography.bodySmall)}}
+  } else AndroidView(factory={ctx->PlayerView(ctx).apply{this.player=player;useController=true}},modifier=Modifier.fillMaxWidth().aspectRatio(16f/9f))
+  if(error.isNotBlank())Text("Σφάλμα: $error",color=MaterialTheme.colorScheme.error)
+  Text("Η αναπαραγωγή εξαρτάται από το αν η κάμερα παρέχει συμβατή ροή RTSP και σωστά στοιχεία σύνδεσης.",style=MaterialTheme.typography.bodySmall)
+ }
+}
+
+@Composable private fun AddCameraDialog(onDismiss:()->Unit,onSave:(CameraEntry)->Unit){
+ var name by remember{mutableStateOf("")};var host by remember{mutableStateOf("")};var port by remember{mutableStateOf("554")}
+ var stream by remember{mutableStateOf("")};var user by remember{mutableStateOf("")};var pass by remember{mutableStateOf("")}
+ AlertDialog(onDismissRequest=onDismiss,title={Text("Προσθήκη κάμερας")},text={Column(verticalArrangement=Arrangement.spacedBy(7.dp)){
+  OutlinedTextField(name,{name=it},label={Text("Όνομα κάμερας")},singleLine=true)
+  OutlinedTextField(host,{host=it},label={Text("IP ή όνομα συσκευής")},singleLine=true)
+  OutlinedTextField(port,{port=it},label={Text("Θύρα RTSP")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))
+  OutlinedTextField(stream,{stream=it},label={Text("Πλήρης διεύθυνση RTSP")},placeholder={Text("rtsp://...")},singleLine=true)
+  OutlinedTextField(user,{user=it},label={Text("Όνομα χρήστη (αν υπάρχει)")},singleLine=true)
+  OutlinedTextField(pass,{pass=it},label={Text("Κωδικός (αν υπάρχει)")},singleLine=true,visualTransformation=PasswordVisualTransformation())
+  Text("Αν δεν γνωρίζεις τη διεύθυνση RTSP, θα χρειαστεί να τη βρούμε από το μοντέλο της κάμερας.",style=MaterialTheme.typography.bodySmall)
+ }},confirmButton={TextButton(enabled=name.isNotBlank()&&host.isNotBlank(),onClick={onSave(CameraEntry(name=name.trim(),host=host.trim(),port=port.trim(),protocol="RTSP",streamUrl=stream.trim(),username=user.trim(),password=pass))}){Text("Αποθήκευση")}},dismissButton={TextButton(onClick=onDismiss){Text("Άκυρο")}})
+}
 
 private suspend fun discoverOnvif(context:Context):List<CameraEntry> = withContext(Dispatchers.IO){
  val found=linkedMapOf<String,CameraEntry>();val wifi=context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
@@ -74,10 +143,10 @@ private suspend fun discoverOnvif(context:Context):List<CameraEntry> = withConte
  try{
   val xml="""<?xml version="1.0" encoding="UTF-8"?><e:Envelope xmlns:e="http://www.w3.org/2003/05/soap-envelope" xmlns:w="http://schemas.xmlsoap.org/ws/2004/08/addressing" xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery" xmlns:dn="http://www.onvif.org/ver10/network/wsdl"><e:Header><w:MessageID>urn:uuid:${UUID.randomUUID()}</w:MessageID><w:To>urn:schemas-xmlsoap-org:ws:2005:04:discovery</w:To><w:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</w:Action></e:Header><e:Body><d:Probe><d:Types>dn:NetworkVideoTransmitter</d:Types></d:Probe></e:Body></e:Envelope>""".toByteArray(Charsets.UTF_8)
   DatagramSocket(null).use{s->s.reuseAddress=true;s.soTimeout=700;s.bind(InetSocketAddress(0));s.send(DatagramPacket(xml,xml.size,InetAddress.getByName("239.255.255.250"),3702));val end=System.currentTimeMillis()+5000
-   while(System.currentTimeMillis()<end){try{val b=ByteArray(16000);val p=DatagramPacket(b,b.size);s.receive(p);val body=String(p.data,p.offset,p.length,Charsets.UTF_8);val x=Regex("<(?:\\w+:)?XAddrs[^>]*>(.*?)</(?:\\w+:)?XAddrs>",RegexOption.IGNORE_CASE).find(body)?.groupValues?.get(1)?.trim()?.split(Regex("\\s+"))?.firstOrNull().orEmpty();val ip=p.address.hostAddress;val scope=Regex("<(?:\\w+:)?Scopes[^>]*>(.*?)</(?:\\w+:)?Scopes>",RegexOption.IGNORE_CASE).find(body)?.groupValues?.get(1)?.substringAfterLast("/")?.take(40)?.takeIf{it.isNotBlank()}?:"Συσκευή ONVIF";found[ip]=CameraEntry(scope,ip,"80","ONVIF",x)}catch(_:SocketTimeoutException){}}
+   while(System.currentTimeMillis()<end){try{val b=ByteArray(16000);val p=DatagramPacket(b,b.size);s.receive(p);val body=String(p.data,p.offset,p.length,Charsets.UTF_8);val x=Regex("<(?:\\w+:)?XAddrs[^>]*>(.*?)</(?:\\w+:)?XAddrs>",RegexOption.IGNORE_CASE).find(body)?.groupValues?.get(1)?.trim()?.split(Regex("\\s+"))?.firstOrNull().orEmpty();val ip=p.address.hostAddress;val scope=Regex("<(?:\\w+:)?Scopes[^>]*>(.*?)</(?:\\w+:)?Scopes>",RegexOption.IGNORE_CASE).find(body)?.groupValues?.get(1)?.substringAfterLast("/")?.take(40)?.takeIf{it.isNotBlank()}?:"Κάμερα ONVIF";found[ip]=CameraEntry(name=scope,host=ip,port="554",protocol="ONVIF",address=x)}catch(_:SocketTimeoutException){}}
   }
  }catch(_:Exception){}finally{runCatching{if(lock.isHeld)lock.release()}}
  found.values.toList()
 }
-private fun loadCameras(raw:String):List<CameraEntry> = try{val a=JSONArray(raw);(0 until a.length()).map{val o=a.getJSONObject(it);CameraEntry(o.optString("name"),o.optString("host"),o.optString("port","554"),o.optString("protocol","RTSP"),o.optString("address",""))}}catch(_:Exception){emptyList()}
-private fun saveCameras(list:List<CameraEntry>):String{val a=JSONArray();list.forEach{a.put(JSONObject().put("name",it.name).put("host",it.host).put("port",it.port).put("protocol",it.protocol).put("address",it.address))};return a.toString()}
+private fun loadCameras(raw:String):List<CameraEntry> = try{val a=JSONArray(raw);(0 until a.length()).map{val o=a.getJSONObject(it);CameraEntry(id=o.optString("id",UUID.randomUUID().toString()),name=o.optString("name"),host=o.optString("host"),port=o.optString("port","554"),protocol=o.optString("protocol","RTSP"),address=o.optString("address",""),streamUrl=o.optString("streamUrl",""),username=o.optString("username",""),password=o.optString("password",""))}}catch(_:Exception){emptyList()}
+private fun saveCameras(list:List<CameraEntry>):String{val a=JSONArray();list.forEach{a.put(JSONObject().put("id",it.id).put("name",it.name).put("host",it.host).put("port",it.port).put("protocol",it.protocol).put("address",it.address).put("streamUrl",it.streamUrl).put("username",it.username).put("password",it.password))};return a.toString()}
