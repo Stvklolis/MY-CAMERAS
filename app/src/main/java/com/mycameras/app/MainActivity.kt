@@ -83,7 +83,7 @@ private fun securePrefs(context:Context)=try {
       Text("Ρυθμίσεις",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
       Card { Row(Modifier.fillMaxWidth().padding(16.dp),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Σκούρο θέμα");Text("Αλλαγή εμφάνισης",style=MaterialTheme.typography.bodySmall)};Switch(dark,{dark=it;prefs.edit().putBoolean("dark",it).apply()})} }
       Text("Αντίγραφο ασφαλείας",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
-      Text("Αποθήκευσε τις κάμερες και τις ρυθμίσεις σε αρχείο ή επανάφερε προηγούμενο αντίγραφο.",style=MaterialTheme.typography.bodySmall)
+      Text("Το αντίγραφο περιλαμβάνει τις διευθύνσεις και τα στοιχεία σύνδεσης των καμερών. Το αρχείο JSON δεν είναι κρυπτογραφημένο· φύλαξέ το σε ασφαλές σημείο και μην το στείλεις σε άλλους.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
       OutlinedButton(onClick={exportBackup.launch("MY-CAMERAS-backup.json")},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Save,null);Spacer(Modifier.width(8.dp));Text("Δημιουργία αντιγράφου ασφαλείας")}
       OutlinedButton(onClick={importBackup.launch(arrayOf("application/json"))},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Restore,null);Spacer(Modifier.width(8.dp));Text("Επαναφορά αντιγράφου")}
       if(backupMessage.isNotBlank())Text(backupMessage,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.secondary)
