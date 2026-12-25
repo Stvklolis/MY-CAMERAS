@@ -197,7 +197,7 @@ private fun securePrefs(context:Context)=try {
       OutlinedButton(onClick={
        refreshingStorage=true
        scope.launch {
-        storageSummary=withContext(Dispatchers.IO){cleanupOldRecordings(context,retentionDays)}
+        storageSummary=withContext(Dispatchers.IO){cleanupOldRecordings(context,retentionDays,maxStorageGb)}
         refreshingStorage=false
        }
       },enabled=!refreshingStorage,modifier=Modifier.fillMaxWidth()) {
@@ -278,6 +278,20 @@ private fun securePrefs(context:Context)=try {
     }
    }
   }
+  if(showQuotaDialog) AlertDialog(
+   onDismissRequest={showQuotaDialog=false},
+   title={Text("Όριο χώρου εγγραφών")},
+   text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+    Text("Όταν ξεπεραστεί το όριο, διαγράφονται πρώτα τα παλαιότερα μη προστατευμένα βίντεο.")
+    listOf(0,2,5,10,20,50,100).forEach { value ->
+     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+      RadioButton(selected=maxStorageGb==value,onClick={maxStorageGb=value;prefs.edit().putInt("recording_max_storage_gb",value).apply();showQuotaDialog=false})
+      Text(if(value==0)"Χωρίς όριο" else "$value GB")
+     }
+    }
+   }},
+   confirmButton={TextButton(onClick={showQuotaDialog=false}){Text("Κλείσιμο")}}
+  )
   if(showRetentionDialog) AlertDialog(
    onDismissRequest={showRetentionDialog=false},
    title={Text("Αυτόματη διαγραφή εγγραφών")},
@@ -438,7 +452,7 @@ private fun cleanupOldRecordings(context: Context, retentionDays: Int, maxStorag
     var deletedCount = 0
     if (retentionDays > 0) {
         val cutoff = System.currentTimeMillis() - retentionDays * 24L * 60L * 60L * 1000L
-        recordings.filter { it.lastModified() < cutoff && !File(file.absolutePath + ".keep").exists() }.forEach { file ->
+        recordings.filter { it.lastModified() < cutoff && !File(it.absolutePath + ".keep").exists() }.forEach { file ->
             if (file.delete()) deletedCount++
         }
     }
@@ -1033,20 +1047,6 @@ private fun showMotionNotification(context: Context, camera: CameraEntry) {
   Text("Υποστηριζόμενες ροές: RTSP, HTTP/HTTPS, HLS και DASH. RTMP, MJPEG και κλειστά πρωτόκολλα κατασκευαστών δεν υποστηρίζονται ακόμη.",style=MaterialTheme.typography.bodySmall)
  }
 
-  if(showQuotaDialog) AlertDialog(
-   onDismissRequest={showQuotaDialog=false},
-   title={Text("Όριο χώρου εγγραφών")},
-   text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-    Text("Όταν ξεπεραστεί το όριο, διαγράφονται πρώτα τα παλαιότερα μη προστατευμένα βίντεο.")
-    listOf(0,2,5,10,20,50,100).forEach { value ->
-     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-      RadioButton(selected=maxStorageGb==value,onClick={maxStorageGb=value;prefs.edit().putInt("recording_max_storage_gb",value).apply();showQuotaDialog=false})
-      Text(if(value==0)"Χωρίς όριο" else "$value GB")
-     }
-    }
-   }},
-   confirmButton={TextButton(onClick={showQuotaDialog=false}){Text("Κλείσιμο")}}
-  )
   if(showRecordings) AlertDialog(
    onDismissRequest={showRecordings=false},
    title={Text("Αποθηκευμένα βίντεο")},
