@@ -1,6 +1,13 @@
 package com.mycameras.app
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.os.Environment
+import android.os.Handler
+import android.os.HandlerThread
+import android.view.PixelCopy
+import android.view.SurfaceView
+import android.widget.Toast
 import android.content.Intent
 import android.net.Uri
 import android.net.wifi.WifiManager
@@ -157,6 +164,7 @@ private fun securePrefs(context:Context)=try {
 
 @Composable private fun LiveCameraScreen(camera:CameraEntry){
  var error by remember{mutableStateOf("")}
+ var surfaceView by remember{mutableStateOf<SurfaceView?>(null)}
  val appContext=LocalContext.current
  val player= remember(camera.id){
   ExoPlayer.Builder(appContext).build().apply {
@@ -176,10 +184,33 @@ private fun securePrefs(context:Context)=try {
   Text(camera.name,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
   if(camera.streamUrl.isBlank()) {
    Card(Modifier.fillMaxWidth()){Column(Modifier.padding(18.dp)){Text("Δεν έχει οριστεί διεύθυνση RTSP.");Text("Άνοιξε επεξεργασία κάμερας και πρόσθεσε το πλήρες RTSP URL.",style=MaterialTheme.typography.bodySmall)}}
-  } else AndroidView(factory={ctx->PlayerView(ctx).apply{this.player=player;useController=true}},modifier=Modifier.fillMaxWidth().aspectRatio(16f/9f))
+  } else {
+   AndroidView(factory={ctx->PlayerView(ctx).apply{this.player=player;useController=true;surfaceView=videoSurfaceView as? SurfaceView}},update={view->view.player=player;surfaceView=view.videoSurfaceView as? SurfaceView},modifier=Modifier.fillMaxWidth().aspectRatio(16f/9f))
+   OutlinedButton(onClick={captureCameraFrame(appContext,surfaceView)},enabled=surfaceView!=null&&player.isPlaying,modifier=Modifier.fillMaxWidth()){
+    Icon(Icons.Default.PhotoCamera,null);Spacer(Modifier.width(8.dp));Text("Λήψη στιγμιότυπου")
+   }
+  }
   if(error.isNotBlank())Text("Σφάλμα: $error",color=MaterialTheme.colorScheme.error)
   Text("Η αναπαραγωγή εξαρτάται από το αν η κάμερα παρέχει συμβατή ροή RTSP και σωστά στοιχεία σύνδεσης.",style=MaterialTheme.typography.bodySmall)
  }
+}
+
+private fun captureCameraFrame(context:Context,surface:SurfaceView?){
+ if(surface==null){Toast.makeText(context,"Δεν υπάρχει εικόνα για αποθήκευση.",Toast.LENGTH_SHORT).show();return}
+ val bitmap=Bitmap.createBitmap(surface.width.coerceAtLeast(1),surface.height.coerceAtLeast(1),Bitmap.Config.ARGB_8888)
+ val thread=HandlerThread("camera-snapshot").apply{start()}
+ PixelCopy.request(surface,bitmap,{result->
+  try{
+   if(result==PixelCopy.SUCCESS){
+    val dir=context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)?:context.filesDir
+    if(!dir.exists())dir.mkdirs()
+    val file=java.io.File(dir,"MY-CAMERAS-${System.currentTimeMillis()}.jpg")
+    file.outputStream().use{bitmap.compress(Bitmap.CompressFormat.JPEG,92,it)}
+    Toast.makeText(context,"Το στιγμιότυπο αποθηκεύτηκε: ${file.name}",Toast.LENGTH_LONG).show()
+   }else Toast.makeText(context,"Δεν ήταν δυνατή η λήψη εικόνας (κωδικός $result).",Toast.LENGTH_LONG).show()
+  }catch(e:Exception){Toast.makeText(context,"Αποτυχία αποθήκευσης: ${e.message}",Toast.LENGTH_LONG).show()}
+  finally{bitmap.recycle();thread.quitSafely()}
+ },Handler(thread.looper))
 }
 
 @Composable private fun AddCameraDialog(initial:CameraEntry?=null,onDismiss:()->Unit,onSave:(CameraEntry)->Unit){
