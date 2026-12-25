@@ -144,10 +144,10 @@ private fun securePrefs(context:Context)=try {
       OutlinedButton(onClick={pinSetup=true;newPin="";confirmPin=""},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Lock,null);Spacer(Modifier.width(8.dp));Text(if(prefs.getString("pin_hash",null)==null)"Ορισμός PIN" else "Αλλαγή PIN")}
       if(prefs.getString("pin_hash",null)!=null) TextButton(onClick={prefs.edit().remove("pin_hash").remove("pin_salt").apply()}){Text("Απενεργοποίηση PIN")}
       Text("Το PIN προστατεύει το άνοιγμα της εφαρμογής σε αυτή τη συσκευή.",style=MaterialTheme.typography.bodySmall) 
-      Text("Αποθήκευση στιγμιότυπων",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
-      Text(if(snapshotFolder==null)"Τα στιγμιότυπα αποθηκεύονται στον χώρο της εφαρμογής." else "Έχει επιλεγεί εξωτερικός φάκελος αποθήκευσης.",style=MaterialTheme.typography.bodySmall)
-      OutlinedButton(onClick={chooseSnapshotFolder.launch(null)},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Folder,null);Spacer(Modifier.width(8.dp));Text("Επιλογή φακέλου / κάρτας SD")}
-      if(snapshotFolder!=null)TextButton(onClick={snapshotFolder=null;prefs.edit().remove("snapshot_folder").apply()}){Text("Χρήση ξανά της μνήμης εφαρμογής")}
+      Text("Αποθήκευση αρχείων",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+      Text(if(snapshotFolder==null)"Στιγμιότυπα και εγγραφές αποθηκεύονται αρχικά στον χώρο της εφαρμογής. Επίλεξε φάκελο για εξαγωγή στην SD." else "Οι εγγραφές και τα στιγμιότυπα αντιγράφονται στον επιλεγμένο φάκελο μετά την αποθήκευση.",style=MaterialTheme.typography.bodySmall)
+      OutlinedButton(onClick={chooseSnapshotFolder.launch(null)},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Folder,null);Spacer(Modifier.width(8.dp));Text("Επιλογή φακέλου αποθήκευσης / κάρτας SD")}
+      if(snapshotFolder!=null)TextButton(onClick={snapshotFolder=null;prefs.edit().remove("snapshot_folder").apply()}){Text("Χρήση ξανά της εσωτερικής μνήμης")}
       Text("Αντίγραφο ασφαλείας",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
       Text("Το αντίγραφο περιλαμβάνει τις διευθύνσεις και τα στοιχεία σύνδεσης των καμερών. Το αρχείο JSON δεν είναι κρυπτογραφημένο· φύλαξέ το σε ασφαλές σημείο και μην το στείλεις σε άλλους.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
       OutlinedButton(onClick={exportBackup.launch("MY-CAMERAS-backup.json")},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Save,null);Spacer(Modifier.width(8.dp));Text("Δημιουργία αντιγράφου ασφαλείας")}
@@ -250,6 +250,27 @@ private class CameraRecorder(context: Context, private val streamUrl: String, pr
     }
 }
 
+
+private fun exportRecordingToFolder(context: Context, file: File, treeUri: String?): String {
+    if (treeUri.isNullOrBlank()) {
+        return "Η εγγραφή αποθηκεύτηκε στην εσωτερική μνήμη της εφαρμογής."
+    }
+    val folder = DocumentFile.fromTreeUri(context, Uri.parse(treeUri))
+        ?: error("Δεν είναι διαθέσιμος ο επιλεγμένος φάκελος.")
+    require(folder.canWrite()) { "Δεν υπάρχει δικαίωμα εγγραφής στον επιλεγμένο φάκελο." }
+    val target = folder.createFile("video/mp2t", file.name)
+        ?: error("Δεν ήταν δυνατή η δημιουργία αρχείου στην κάρτα SD.")
+    try {
+        context.contentResolver.openOutputStream(target.uri, "w")?.use { output ->
+            file.inputStream().use { input -> input.copyTo(output) }
+        } ?: error("Δεν ήταν δυνατή η εγγραφή στην κάρτα SD.")
+    } catch (error: Exception) {
+        target.delete()
+        throw error
+    }
+    return "Η εγγραφή αποθηκεύτηκε και στην επιλεγμένη κάρτα SD."
+}
+
 private fun recordingsDirectory(context: Context): File {
     val root = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: context.filesDir
     return File(root, "MY-CAMERAS").apply { if (!exists()) mkdirs() }
@@ -304,11 +325,22 @@ private fun recordingsDirectory(context: Context): File {
         recordingMessage="Η εγγραφή ξεκίνησε. Η κάμερα πρέπει να επιτρέπει δεύτερη σύνδεση RTSP."
        }.onFailure { recordingMessage="Αποτυχία έναρξης εγγραφής: ${it.message}" }
       } else {
-       runCatching { activeRecorder?.stop(); activeRecorder?.release() }
+       val stoppedRecorder = activeRecorder
+       runCatching {
+        stoppedRecorder?.stop()
+        stoppedRecorder?.release()
+        val latest = recordingsDirectory(appContext).listFiles()
+         ?.filter { it.isFile && it.extension.equals("ts", true) }
+         ?.maxByOrNull { it.lastModified() }
+        recordingMessage = if (latest != null) {
+         exportRecordingToFolder(appContext, latest, snapshotFolder)
+        } else {
+         "Η εγγραφή σταμάτησε, αλλά δεν δημιουργήθηκε αρχείο βίντεο."
+        }
+       }.onFailure { recordingMessage = "Η εγγραφή σταμάτησε. Αποτυχία αντιγραφής: ${it.message}" }
        activeRecorder=null
        isRecording=false
        recordings=recordingsDirectory(appContext).listFiles()?.filter{it.isFile && it.extension.equals("ts",true)}?.sortedByDescending{it.lastModified()}.orEmpty()
-       recordingMessage="Η εγγραφή σταμάτησε. Έλεγξε το αρχείο στη λίστα βίντεο."
       }
      },modifier=Modifier.weight(1f),colors=if(isRecording) ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.error) else ButtonDefaults.buttonColors()) {
       Icon(if(isRecording) Icons.Default.Stop else Icons.Default.FiberManualRecord,null)
@@ -368,7 +400,7 @@ private fun recordingsDirectory(context: Context): File {
         Text("${String.format("%.1f",file.length()/1048576.0)} MB",style=MaterialTheme.typography.labelSmall)
        }
        IconButton(onClick={playbackFile=file;showRecordings=false}) { Icon(Icons.Default.PlayArrow,"Αναπαραγωγή") }
-       IconButton(onClick={runCatching{file.delete()}.isSuccess.let{recordings=recordings.filterNot{it==file}}}) { Icon(Icons.Default.Delete,"Διαγραφή") }
+       IconButton(onClick={if(file.delete()) recordings=recordings.filterNot{it==file} else recordingMessage="Δεν ήταν δυνατή η διαγραφή του αρχείου."}) { Icon(Icons.Default.Delete,"Διαγραφή") }
       }
      }
     }
