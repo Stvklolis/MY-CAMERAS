@@ -60,6 +60,10 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 import android.util.Base64
 import androidx.documentfile.provider.DocumentFile
+import org.videolan.libvlc.LibVLC
+import org.videolan.libvlc.Media
+import org.videolan.libvlc.MediaPlayer
+import java.io.File
 
 
 private fun buildCameraMediaSource(context:Context, rawUrl:String, username:String, password:String):MediaSource? {
