@@ -428,11 +428,20 @@ private fun cleanupOldRecordings(context: Context, retentionDays: Int): String {
     val totalBytes = remaining.sumOf { it.length() }
     val usedMb = totalBytes / (1024.0 * 1024.0)
     val sizeText = String.format(java.util.Locale.getDefault(), "%.1f MB", usedMb)
-    return if (deletedCount > 0) {
-        "Χώρος εγγραφών: $sizeText · Διαγράφηκαν $deletedCount παλιά βίντεο."
+    val availableGb = directory.usableSpace / (1024.0 * 1024.0 * 1024.0)
+    val totalGb = directory.totalSpace / (1024.0 * 1024.0 * 1024.0)
+    val availableText = String.format(
+        java.util.Locale.getDefault(),
+        "%.1f GB διαθέσιμα από %.1f GB",
+        availableGb,
+        totalGb
+    )
+    val cleanupText = if (deletedCount > 0) {
+        "Διαγράφηκαν $deletedCount παλιά βίντεο."
     } else {
-        "Χώρος εγγραφών: $sizeText · Αρχεία: ${remaining.size}."
+        "Αρχεία: ${remaining.size}."
     }
+    return "Χώρος εγγραφών: $sizeText · $cleanupText Ελεύθερος χώρος συσκευής: $availableText."
 }
 
 private fun recordingsDirectory(context: Context): File {
