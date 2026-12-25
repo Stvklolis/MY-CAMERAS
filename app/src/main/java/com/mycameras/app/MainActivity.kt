@@ -264,7 +264,11 @@ private fun securePrefs(context:Context)=try {
 @Composable private fun MultiCameraScreen(cameras:List<CameraEntry>){
  val context=LocalContext.current
  var visibleCount by remember { mutableIntStateOf(minOf(4,cameras.size).coerceAtLeast(1)) }
- val visibleCameras=cameras.take(visibleCount)
+ var selectedCameraIds by remember(cameras.map{it.id}) {
+  mutableStateOf(cameras.take(4).map{it.id})
+ }
+ val selectedCameras=cameras.filter{it.id in selectedCameraIds}
+ val visibleCameras=selectedCameras.take(visibleCount)
  val players= remember(visibleCameras.map{it.id}) {
   visibleCameras.map { camera ->
    ExoPlayer.Builder(context).build().apply {
@@ -278,35 +282,50 @@ private fun securePrefs(context:Context)=try {
  DisposableEffect(players){onDispose{players.forEach{it.release()}}}
  Column(Modifier.fillMaxSize().padding(8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
   Text("Ταυτόχρονη προβολή",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
-  Text("Επίλεξε πόσες κάμερες θα εμφανίζονται ταυτόχρονα.",style=MaterialTheme.typography.bodySmall)
+  Text("Επίλεξε τις κάμερες και πόσες θα εμφανίζονται ταυτόχρονα.",style=MaterialTheme.typography.bodySmall)
+  cameras.forEach { camera ->
+   Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+    Checkbox(
+     checked=camera.id in selectedCameraIds,
+     enabled=camera.id in selectedCameraIds || selectedCameraIds.size<4,
+     onCheckedChange={checked->
+      selectedCameraIds=if(checked) selectedCameraIds+camera.id else selectedCameraIds-camera.id
+     }
+    )
+    Text(camera.name,style=MaterialTheme.typography.bodyMedium,maxLines=1)
+   }
+  }
   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
    listOf(1,2,4).forEach { count ->
     OutlinedButton(
      onClick={visibleCount=count},
-     enabled=cameras.size>=count,
+     enabled=selectedCameras.size>=count,
      modifier=Modifier.weight(1f)
     ){
      Text(if(visibleCount==count)"✓ $count" else "$count")
     }
    }
   }
-  if(cameras.size<visibleCount){
-   Text("Έχουν προστεθεί μόνο ${cameras.size} κάμερες.",style=MaterialTheme.typography.bodySmall)
-  }
-  val columns=if(visibleCount==1)1 else 2
-  val rows=(visibleCameras.size+columns-1)/columns
-  repeat(rows){r->
-   Row(Modifier.weight(1f).fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-    repeat(columns){c->
-     val index=r*columns+c
-     if(index<visibleCameras.size){
-      Column(Modifier.weight(1f).fillMaxHeight()){
-       Text(visibleCameras[index].name,style=MaterialTheme.typography.labelLarge,maxLines=1)
-       if(visibleCameras[index].streamUrl.isBlank()){
-        Card(Modifier.fillMaxSize()){Box(contentAlignment=Alignment.Center){Text("Δεν υπάρχει RTSP URL",style=MaterialTheme.typography.bodySmall)}}
-       }else AndroidView(factory={ctx->PlayerView(ctx).apply{player=players[index];useController=true}},modifier=Modifier.fillMaxSize())
-      }
-     }else Spacer(Modifier.weight(1f))
+  if(selectedCameras.isEmpty()){
+   Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
+    Text("Επίλεξε τουλάχιστον μία κάμερα.")
+   }
+  }else{
+   val columns=if(visibleCount==1)1 else 2
+   val rows=(visibleCameras.size+columns-1)/columns
+   repeat(rows){r->
+    Row(Modifier.weight(1f).fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+     repeat(columns){c->
+      val index=r*columns+c
+      if(index<visibleCameras.size){
+       Column(Modifier.weight(1f).fillMaxHeight()){
+        Text(visibleCameras[index].name,style=MaterialTheme.typography.labelLarge,maxLines=1)
+        if(visibleCameras[index].streamUrl.isBlank()){
+         Card(Modifier.fillMaxSize()){Box(contentAlignment=Alignment.Center){Text("Δεν υπάρχει RTSP URL",style=MaterialTheme.typography.bodySmall)}}
+        }else AndroidView(factory={ctx->PlayerView(ctx).apply{player=players[index];useController=true}},modifier=Modifier.fillMaxSize())
+       }
+      }else Spacer(Modifier.weight(1f))
+     }
     }
    }
   }
