@@ -241,6 +241,36 @@ private fun securePrefs(context:Context)=try {
    OutlinedButton(onClick={captureCameraFrame(appContext,surfaceView,snapshotFolder)},enabled=surfaceView!=null&&player.isPlaying,modifier=Modifier.fillMaxWidth()){
     Icon(Icons.Default.PhotoCamera,null);Spacer(Modifier.width(8.dp));Text("Λήψη στιγμιότυπου")
    }
+   if(camera.protocol=="ONVIF" && camera.address.isNotBlank()) {
+    var ptzMessage by remember(camera.id){mutableStateOf("Έλεγχος PTZ μέσω ONVIF")}
+    val ptzScope= rememberCoroutineScope()
+    fun move(pan:Float,tilt:Float,zoom:Float=0f,stop:Boolean=false) {
+     ptzScope.launch {
+      ptzMessage="Αποστολή εντολής PTZ…"
+      try { sendOnvifPtz(camera,pan,tilt,zoom,stop);ptzMessage=if(stop)"Η κίνηση σταμάτησε." else "Η εντολή PTZ στάλθηκε." }
+      catch(e:Exception) { ptzMessage="PTZ: "+(e.message?:"Αποτυχία εντολής") }
+     }
+    }
+    Card(Modifier.fillMaxWidth()) {
+     Column(Modifier.fillMaxWidth().padding(12.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(6.dp)) {
+      Text("Χειρισμός κάμερας (PTZ)",fontWeight=FontWeight.SemiBold)
+      Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+       OutlinedButton(onClick={move(0f,1f)}){Icon(Icons.Default.KeyboardArrowUp,"Πάνω")}
+      }
+      Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+       OutlinedButton(onClick={move(-1f,0f)}){Icon(Icons.Default.KeyboardArrowLeft,"Αριστερά")}
+       OutlinedButton(onClick={move(0f,0f,stop=true)}){Icon(Icons.Default.Stop,"Stop")}
+       OutlinedButton(onClick={move(1f,0f)}){Icon(Icons.Default.KeyboardArrowRight,"Δεξιά")}
+      }
+      Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+       OutlinedButton(onClick={move(0f,-1f)}){Icon(Icons.Default.KeyboardArrowDown,"Κάτω")}
+       OutlinedButton(onClick={move(0f,0f,1f)}){Text("Zoom +")}
+       OutlinedButton(onClick={move(0f,0f,-1f)}){Text("Zoom −")}
+      }
+      Text(ptzMessage,style=MaterialTheme.typography.bodySmall)
+     }
+    }
+   }
   }
   if(error.isNotBlank())Text("Σφάλμα: $error",color=MaterialTheme.colorScheme.error)
   Text("Υποστηριζόμενες ροές: RTSP, HTTP/HTTPS, HLS και DASH. RTMP, MJPEG και κλειστά πρωτόκολλα κατασκευαστών δεν υποστηρίζονται ακόμη.",style=MaterialTheme.typography.bodySmall)
@@ -325,6 +355,47 @@ private suspend fun resolveOnvifStream(camera:CameraEntry):String = withContext(
  val token=Regex("<(?:\\w+:)?Profiles\\b[^>]*token=\"([^\"]+)\"",RegexOption.IGNORE_CASE).find(profiles)?.groupValues?.get(1) ?: error("Δεν βρέθηκε ONVIF profile.")
  val stream=request(media,"http://www.onvif.org/ver10/media/wsdl/GetStreamUri","<trt:GetStreamUri><trt:StreamSetup><tt:Stream>RTP-Unicast</tt:Stream><tt:Transport><tt:Protocol>RTSP</tt:Protocol></tt:Transport></trt:StreamSetup><trt:ProfileToken>"+token+"</trt:ProfileToken></trt:GetStreamUri>")
  Regex("<(?:\\w+:)?Uri[^>]*>(.*?)</(?:\\w+:)?Uri>",RegexOption.IGNORE_CASE).find(stream)?.groupValues?.get(1)?.trim() ?: error("Δεν επιστράφηκε RTSP URI.")
+}
+
+
+private suspend fun sendOnvifPtz(camera:CameraEntry, pan:Float, tilt:Float, zoom:Float=0f, stop:Boolean=false) = withContext(Dispatchers.IO) {
+ val endpoint=camera.address.trim()
+ require(endpoint.startsWith("http://") || endpoint.startsWith("https://")) { "Δεν υπάρχει ONVIF service URL." }
+ fun soap(url:String, action:String, body:String):String {
+  val envelope="<?xml version=\"1.0\" encoding=\"UTF-8\"?><s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\" xmlns:tds=\"http://www.onvif.org/ver10/device/wsdl\" xmlns:trt=\"http://www.onvif.org/ver10/media/wsdl\" xmlns:tptz=\"http://www.onvif.org/ver20/ptz/wsdl\" xmlns:tt=\"http://www.onvif.org/ver10/schema\"><s:Body>"+body+"</s:Body></s:Envelope>"
+  val connection=java.net.URL(url).openConnection() as java.net.HttpURLConnection
+  try {
+   connection.requestMethod="POST";connection.connectTimeout=5000;connection.readTimeout=7000;connection.doOutput=true
+   connection.setRequestProperty("Content-Type","application/soap+xml; charset=utf-8; action=\"$action\"")
+   if(camera.username.isNotBlank()) {
+    val credentials=Base64.encodeToString((camera.username+":"+camera.password).toByteArray(Charsets.UTF_8),Base64.NO_WRAP)
+    connection.setRequestProperty("Authorization","Basic $credentials")
+   }
+   connection.outputStream.use{it.write(envelope.toByteArray(Charsets.UTF_8))}
+   val code=connection.responseCode
+   val response=(if(code in 200..299)connection.inputStream else connection.errorStream)?.bufferedReader()?.use{it.readText()}.orEmpty()
+   check(code in 200..299){"ONVIF HTTP $code: "+response.take(180)}
+   return response
+  } finally { connection.disconnect() }
+ }
+ val capabilities=soap(endpoint,"http://www.onvif.org/ver10/device/wsdl/GetCapabilities","<tds:GetCapabilities><tds:Category>All</tds:Category></tds:GetCapabilities>")
+ val ptzBlock=Regex("<(?:\\w+:)?PTZ\\b[^>]*>(.*?)</(?:\\w+:)?PTZ>",setOf(RegexOption.IGNORE_CASE,RegexOption.DOT_MATCHES_ALL)).find(capabilities)?.groupValues?.get(1)
+  ?: error("Η κάμερα δεν δηλώνει υπηρεσία PTZ.")
+ val ptzUrl=Regex("<(?:\\w+:)?XAddr[^>]*>(.*?)</(?:\\w+:)?XAddr>",RegexOption.IGNORE_CASE).find(ptzBlock)?.groupValues?.get(1)?.trim()
+  ?: error("Δεν βρέθηκε διεύθυνση PTZ.")
+ val mediaBlock=Regex("<(?:\\w+:)?Media\\b[^>]*>(.*?)</(?:\\w+:)?Media>",setOf(RegexOption.IGNORE_CASE,RegexOption.DOT_MATCHES_ALL)).find(capabilities)?.groupValues?.get(1)
+  ?: error("Δεν βρέθηκε υπηρεσία Media.")
+ val mediaUrl=Regex("<(?:\\w+:)?XAddr[^>]*>(.*?)</(?:\\w+:)?XAddr>",RegexOption.IGNORE_CASE).find(mediaBlock)?.groupValues?.get(1)?.trim()
+  ?: error("Δεν βρέθηκε διεύθυνση Media.")
+ val profiles=soap(mediaUrl,"http://www.onvif.org/ver10/media/wsdl/GetProfiles","<trt:GetProfiles/>")
+ val token=Regex("<(?:\\w+:)?Profiles\\b[^>]*token=\"([^\"]+)\"",RegexOption.IGNORE_CASE).find(profiles)?.groupValues?.get(1)
+  ?: error("Δεν βρέθηκε ONVIF profile.")
+ if(stop) {
+  soap(ptzUrl,"http://www.onvif.org/ver20/ptz/wsdl/Stop","<tptz:Stop><tptz:ProfileToken>$token</tptz:ProfileToken><tptz:PanTilt>true</tptz:PanTilt><tptz:Zoom>true</tptz:Zoom></tptz:Stop>")
+ } else {
+  val body="<tptz:ContinuousMove><tptz:ProfileToken>$token</tptz:ProfileToken><tptz:Velocity><tt:PanTilt x=\"$pan\" y=\"$tilt\"/><tt:Zoom x=\"$zoom\"/></tptz:Velocity><tptz:Timeout>PT2S</tptz:Timeout></tptz:ContinuousMove>"
+  soap(ptzUrl,"http://www.onvif.org/ver20/ptz/wsdl/ContinuousMove",body)
+ }
 }
 
 private suspend fun discoverOnvif(context:Context):List<CameraEntry> = withContext(Dispatchers.IO){
