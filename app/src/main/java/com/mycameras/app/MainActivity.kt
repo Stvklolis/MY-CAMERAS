@@ -701,12 +701,7 @@ private fun showMotionNotification(context: Context, camera: CameraEntry) {
     if (Build.VERSION.SDK_INT >= 33 &&
         context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
     ) return
-    val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        Notification.Builder(context, channelId)
-    } else {
-        @Suppress("DEPRECATION")
-        Notification.Builder(context)
-    }
+    val builder = Notification.Builder(context, channelId)
     manager.notify(
         camera.id.hashCode() and 0x7fffffff,
         builder.setSmallIcon(android.R.drawable.ic_dialog_info)
@@ -838,7 +833,7 @@ private fun showMotionNotification(context: Context, camera: CameraEntry) {
          }
         }
        } catch(e:Exception) {
-        motionMonitorMessage="Η παρακολούθηση σταμάτησε: \${e.message ?: "Σφάλμα ONVIF"}"
+        motionMonitorMessage="Η παρακολούθηση σταμάτησε: ${e.message ?: "Σφάλμα ONVIF"}"
        } finally {
         monitoringMotion=false
         motionMonitorJob=null
@@ -871,7 +866,7 @@ private fun showMotionNotification(context: Context, camera: CameraEntry) {
           }
          }
         } catch(e:Exception) {
-         motionMonitorMessage="Η παρακολούθηση σταμάτησε: \${e.message ?: "Σφάλμα ONVIF"}"
+         motionMonitorMessage="Η παρακολούθηση σταμάτησε: ${e.message ?: "Σφάλμα ONVIF"}"
         } finally {
          monitoringMotion=false
          motionMonitorJob=null
