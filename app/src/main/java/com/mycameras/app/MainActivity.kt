@@ -154,7 +154,7 @@ private fun securePrefs(context:Context)=try {
       Text("MY CAMERAS · 0.5.2",style=MaterialTheme.typography.labelSmall)
     }
     multiView -> MultiCameraScreen(cameras.take(4))
-    selected!=null -> LiveCameraScreen(selected!!)
+    selected!=null -> LiveCameraScreen(selected!!, snapshotFolder)
     else -> Column(Modifier.padding(pad).fillMaxSize().padding(16.dp)){
       Text("Οι κάμερές μου",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
       Text("RTSP · HTTP/HTTPS · HLS · DASH · ONVIF discovery",style=MaterialTheme.typography.bodyMedium)
@@ -213,7 +213,7 @@ private fun securePrefs(context:Context)=try {
  }
 }
 
-@Composable private fun LiveCameraScreen(camera:CameraEntry){
+@Composable private fun LiveCameraScreen(camera:CameraEntry, snapshotFolder:String?){
  var error by remember{mutableStateOf("")}
  var connectionStatus by remember{mutableStateOf("Αναμονή σύνδεσης")}
  var retryAttempt by remember{mutableIntStateOf(0)}
