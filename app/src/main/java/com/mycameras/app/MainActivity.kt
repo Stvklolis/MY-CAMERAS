@@ -150,6 +150,16 @@ private fun securePrefs(context:Context)=try {
  LaunchedEffect(retentionDays) {
   storageSummary = withContext(Dispatchers.IO) { cleanupOldRecordings(context, retentionDays) }
  }
+ LaunchedEffect(tab) {
+  if (tab == 1) {
+   refreshingStorage = true
+   try {
+    storageSummary = withContext(Dispatchers.IO) { cleanupOldRecordings(context, retentionDays) }
+   } finally {
+    refreshingStorage = false
+   }
+  }
+ }
  MaterialTheme(colorScheme=if(dark) darkColorScheme() else lightColorScheme()){
   Scaffold(topBar={TopAppBar(title={Column{Text("MY CAMERAS",fontWeight=FontWeight.Bold);Text("Κέντρο παρακολούθησης",style=MaterialTheme.typography.labelSmall)}},navigationIcon={if(selected!=null||multiView)IconButton(onClick={selected=null;multiView=false}){Icon(Icons.Default.ArrowBack,"Πίσω")}},actions={IconButton(onClick={tab=1;selected=null}){Icon(Icons.Default.Settings,"Ρυθμίσεις")}})},
    bottomBar={NavigationBar{NavigationBarItem(tab==0,{tab=0;selected=null},{Icon(Icons.Default.Videocam,null)},label={Text("Κάμερες")});NavigationBarItem(tab==1,{tab=1;selected=null},{Icon(Icons.Default.Settings,null)},label={Text("Ρυθμίσεις")})}},
