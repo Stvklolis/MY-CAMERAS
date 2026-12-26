@@ -1300,7 +1300,7 @@ private suspend fun sendOnvifPtz(camera:CameraEntry, pan:Float, tilt:Float, zoom
  if(stop) {
   soap(ptzUrl,"http://www.onvif.org/ver20/ptz/wsdl/Stop","<tptz:Stop><tptz:ProfileToken>${xmlEscape(token)}</tptz:ProfileToken><tptz:PanTilt>true</tptz:PanTilt><tptz:Zoom>true</tptz:Zoom></tptz:Stop>")
  } else {
-  val body="<tptz:ContinuousMove><tptz:ProfileToken>$token</tptz:ProfileToken><tptz:Velocity><tt:PanTilt x=\"$pan\" y=\"$tilt\"/><tt:Zoom x=\"$zoom\"/></tptz:Velocity><tptz:Timeout>PT2S</tptz:Timeout></tptz:ContinuousMove>"
+  val body="<tptz:ContinuousMove><tptz:ProfileToken>${xmlEscape(token)}</tptz:ProfileToken><tptz:Velocity><tt:PanTilt x=\"$pan\" y=\"$tilt\"/><tt:Zoom x=\"$zoom\"/></tptz:Velocity><tptz:Timeout>PT2S</tptz:Timeout></tptz:ContinuousMove>"
   soap(ptzUrl,"http://www.onvif.org/ver20/ptz/wsdl/ContinuousMove",body)
  }
 }
