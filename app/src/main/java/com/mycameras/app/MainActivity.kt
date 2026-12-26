@@ -759,10 +759,21 @@ private suspend fun monitorOnvifMotion(
 
 class MotionMonitoringService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var monitoringJob: Job? = null
+    private val monitoringJobs = mutableMapOf<String, Job>()
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY }
+        if (intent?.action == ACTION_STOP_CAMERA) {
+            val cameraId = intent.getStringExtra(EXTRA_ID)
+            if (cameraId != null) monitoringJobs.remove(cameraId)?.cancel()
+            if (monitoringJobs.isEmpty()) stopSelf()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_STOP) {
+            monitoringJobs.values.forEach { it.cancel() }
+            monitoringJobs.clear()
+            stopSelf()
+            return START_NOT_STICKY
+        }
         val camera = runCatching {
             CameraEntry(
                 id = intent?.getStringExtra(EXTRA_ID) ?: error("Missing camera ID"),
@@ -780,15 +791,16 @@ class MotionMonitoringService : Service() {
         val notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_menu_camera)
             .setContentTitle("MY CAMERAS · Παρακολούθηση κίνησης")
-            .setContentText("Ενεργή σύνδεση με ${camera.name}")
+            .setContentText("Ενεργές κάμερες: ${monitoringJobs.size.coerceAtLeast(1)}")
             .setOngoing(true).build()
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         } else startForeground(NOTIFICATION_ID, notification)
-        if (monitoringJob?.isActive != true) {
-            monitoringJob = serviceScope.launch {
+        if (monitoringJobs[camera.id]?.isActive != true) {
+            monitoringJobs[camera.id] = serviceScope.launch {
                 try { monitorOnvifMotion(camera, this@MotionMonitoringService) { } }
-                catch (_: Exception) { stopSelf(startId) }
+                catch (_: kotlinx.coroutines.CancellationException) { throw }
+                catch (_: Exception) { monitoringJobs.remove(camera.id); if (monitoringJobs.isEmpty()) stopSelf() }
             }
         }
         return START_REDELIVER_INTENT
@@ -800,12 +812,14 @@ class MotionMonitoringService : Service() {
         }
     }
     override fun onDestroy() {
-        monitoringJob?.cancel()
+        monitoringJobs.values.forEach { it.cancel() }
+        monitoringJobs.clear()
         serviceScope.cancel()
         super.onDestroy()
     }
     companion object {
         const val ACTION_STOP = "com.mycameras.app.STOP_MOTION_MONITOR"
+        const val ACTION_STOP_CAMERA = "com.mycameras.app.STOP_CAMERA_MOTION_MONITOR"
         const val CHANNEL = "camera_motion_service"
         const val NOTIFICATION_ID = 7102
         const val EXTRA_ID = "camera_id"
@@ -833,8 +847,12 @@ private fun startMotionMonitoring(context: Context, camera: CameraEntry) {
     if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
 }
 
-private fun stopMotionMonitoring(context: Context) {
-    context.stopService(Intent(context, MotionMonitoringService::class.java))
+private fun stopMotionMonitoring(context: Context, cameraId: String) {
+    val intent = Intent(context, MotionMonitoringService::class.java).apply {
+        action = MotionMonitoringService.ACTION_STOP_CAMERA
+        putExtra(MotionMonitoringService.EXTRA_ID, cameraId)
+    }
+    context.startService(intent)
 }
 private fun containsActiveMotionEvent(xml: String): Boolean {
     return runCatching {
@@ -1067,7 +1085,7 @@ private fun showMotionNotification(context: Context, camera: CameraEntry) {
         OutlinedButton(
      onClick={
       if(monitoringMotion) {
-       stopMotionMonitoring(appContext)
+       stopMotionMonitoring(appContext,camera.id)
        monitoringMotion=false
        motionMonitorMessage="Η παρακολούθηση σταμάτησε."
       } else if(Build.VERSION.SDK_INT>=33 &&
