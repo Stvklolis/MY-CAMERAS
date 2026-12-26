@@ -1047,7 +1047,9 @@ private fun showMotionNotification(context: Context, camera: CameraEntry) {
      Column(Modifier.fillMaxWidth().padding(12.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(6.dp)) {
       Text("Χειρισμός κάμερας (PTZ)",fontWeight=FontWeight.SemiBold)
       Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+       OutlinedButton(onClick={move(-0.7f,0.7f)}){Text("↖")}
        OutlinedButton(onClick={move(0f,1f)}){Icon(Icons.Default.KeyboardArrowUp,"Πάνω")}
+       OutlinedButton(onClick={move(0.7f,0.7f)}){Text("↗")}
       }
       Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
        OutlinedButton(onClick={move(-1f,0f)}){Icon(Icons.Default.KeyboardArrowLeft,"Αριστερά")}
@@ -1055,7 +1057,11 @@ private fun showMotionNotification(context: Context, camera: CameraEntry) {
        OutlinedButton(onClick={move(1f,0f)}){Icon(Icons.Default.KeyboardArrowRight,"Δεξιά")}
       }
       Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+       OutlinedButton(onClick={move(-0.7f,-0.7f)}){Text("↙")}
        OutlinedButton(onClick={move(0f,-1f)}){Icon(Icons.Default.KeyboardArrowDown,"Κάτω")}
+       OutlinedButton(onClick={move(0.7f,-0.7f)}){Text("↘")}
+      }
+      Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
        OutlinedButton(onClick={move(0f,0f,1f)}){Text("Zoom +")}
        OutlinedButton(onClick={move(0f,0f,-1f)}){Text("Zoom −")}
       }
