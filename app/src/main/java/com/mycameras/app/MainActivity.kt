@@ -726,21 +726,34 @@ private suspend fun monitorOnvifMotion(
     var subscription: OnvifPullPointSubscription? = null
     var subscriptionCreatedAt = 0L
     var motionWasActive = false
+    var retryDelayMs = 5_000L
+
     while (kotlin.coroutines.coroutineContext.isActive) {
-        if (subscription == null || System.currentTimeMillis() - subscriptionCreatedAt >= 4 * 60 * 1000L) {
-            subscription = createOnvifPullPointSubscription(camera)
-            subscriptionCreatedAt = System.currentTimeMillis()
-            onStatus("Ενεργή παρακολούθηση ONVIF συμβάντων…")
+        try {
+            if (subscription == null || System.currentTimeMillis() - subscriptionCreatedAt >= 4 * 60 * 1000L) {
+                subscription = createOnvifPullPointSubscription(camera)
+                subscriptionCreatedAt = System.currentTimeMillis()
+                onStatus("Ενεργή παρακολούθηση ONVIF συμβάντων…")
+            }
+
+            val events = pullOnvifMessages(camera, subscription)
+            val motionIsActive = containsActiveMotionEvent(events)
+            if (motionIsActive && !motionWasActive) {
+                showMotionNotification(context, camera)
+                onStatus("Εντοπίστηκε κίνηση · στάλθηκε ειδοποίηση.")
+            } else if (!motionIsActive && motionWasActive) {
+                onStatus("Η κίνηση σταμάτησε.")
+            }
+            motionWasActive = motionIsActive
+            retryDelayMs = 5_000L
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            subscription = null
+            onStatus("Προσωρινή απώλεια σύνδεσης. Νέα προσπάθεια σε " + (retryDelayMs / 1000) + " sec.")
+            delay(retryDelayMs)
+            retryDelayMs = (retryDelayMs * 2).coerceAtMost(60_000L)
         }
-        val events = pullOnvifMessages(camera, subscription)
-        val motionIsActive = containsActiveMotionEvent(events)
-        if (motionIsActive && !motionWasActive) {
-            showMotionNotification(context, camera)
-            onStatus("Εντοπίστηκε κίνηση · στάλθηκε ειδοποίηση.")
-        } else if (!motionIsActive && motionWasActive) {
-            onStatus("Η κίνηση σταμάτησε.")
-        }
-        motionWasActive = motionIsActive
     }
 }
 
@@ -778,7 +791,7 @@ class MotionMonitoringService : Service() {
                 catch (_: Exception) { stopSelf(startId) }
             }
         }
-        return START_STICKY
+        return START_REDELIVER_INTENT
     }
     private fun createChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
