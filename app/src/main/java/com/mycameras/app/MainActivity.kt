@@ -47,6 +47,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.platform.LocalContext
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.exoplayer.source.MediaSource
@@ -929,7 +930,9 @@ private fun showMotionNotification(context: Context, camera: CameraEntry) {
   }
  }
  var retryAttempt by remember{mutableIntStateOf(0)}
- var surfaceView by remember{mutableStateOf<SurfaceView?>(null)}
+ var audioEnabled by remember(camera.id){mutableStateOf(true)}
+  var qualityLimit by remember(camera.id){mutableIntStateOf(0)}
+  var surfaceView by remember{mutableStateOf<SurfaceView?>(null)}
  val player= remember(camera.id){
   ExoPlayer.Builder(appContext).build().apply {
    val raw=camera.streamUrl.trim()
@@ -968,6 +971,24 @@ private fun showMotionNotification(context: Context, camera: CameraEntry) {
    Card(Modifier.fillMaxWidth()){Column(Modifier.padding(18.dp)){Text("Δεν έχει οριστεί διεύθυνση RTSP.");Text("Άνοιξε επεξεργασία κάμερας και πρόσθεσε το πλήρες RTSP URL.",style=MaterialTheme.typography.bodySmall)}}
   } else {
    AndroidView(factory={ctx->PlayerView(ctx).apply{this.player=player;useController=true;surfaceView=videoSurfaceView as? SurfaceView}},update={view->view.player=player;surfaceView=view.videoSurfaceView as? SurfaceView},modifier=Modifier.fillMaxWidth().aspectRatio(16f/9f))
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
+     OutlinedButton(onClick={audioEnabled=!audioEnabled;player.volume=if(audioEnabled)1f else 0f},modifier=Modifier.weight(1f)) {
+      Icon(if(audioEnabled) Icons.Default.VolumeUp else Icons.Default.VolumeOff,null)
+      Spacer(Modifier.width(6.dp));Text(if(audioEnabled)"Ήχος ενεργός" else "Σίγαση")
+     }
+     var showQualityOptions by remember(camera.id){mutableStateOf(false)}
+     Box(Modifier.weight(1f)) {
+      OutlinedButton(onClick={showQualityOptions=true},modifier=Modifier.fillMaxWidth()) {
+       Icon(Icons.Default.HighQuality,null);Spacer(Modifier.width(6.dp))
+       Text(when(qualityLimit){1->"Έως 720p";2->"Έως 480p";else->"Αυτόματη ποιότητα"})
+      }
+      DropdownMenu(expanded=showQualityOptions,onDismissRequest={showQualityOptions=false}) {
+       DropdownMenuItem(text={Text("Αυτόματη ποιότητα")},onClick={qualityLimit=0;player.trackSelectionParameters=player.trackSelectionParameters.buildUpon().clearVideoSizeConstraints().build();showQualityOptions=false})
+       DropdownMenuItem(text={Text("Έως 720p")},onClick={qualityLimit=1;player.trackSelectionParameters=player.trackSelectionParameters.buildUpon().setMaxVideoSize(1280,720).build();showQualityOptions=false})
+       DropdownMenuItem(text={Text("Έως 480p")},onClick={qualityLimit=2;player.trackSelectionParameters=player.trackSelectionParameters.buildUpon().setMaxVideoSize(854,480).build();showQualityOptions=false})
+      }
+     }
+    }
    OutlinedButton(onClick={captureCameraFrame(appContext,surfaceView,snapshotFolder)},enabled=surfaceView!=null&&player.isPlaying,modifier=Modifier.fillMaxWidth()){
     Icon(Icons.Default.PhotoCamera,null);Spacer(Modifier.width(8.dp));Text("Λήψη στιγμιότυπου")
    }
