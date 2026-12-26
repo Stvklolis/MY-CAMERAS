@@ -761,7 +761,7 @@ private suspend fun monitorOnvifMotion(
             val motionIsActive = containsActiveMotionEvent(events)
             if (motionIsActive && !motionWasActive) {
                 showMotionNotification(context, camera)
-                onStatus("Εντοπίστηκε κίνηση · στάλθηκε ειδοποίηση.")
+                onStatus(if (snapshotPathAvailable(context, camera)) "Εντοπίστηκε κίνηση · αποθηκεύτηκε στιγμιότυπο." else "Εντοπίστηκε κίνηση · στάλθηκε ειδοποίηση.")
             } else if (!motionIsActive && motionWasActive) {
                 onStatus("Η κίνηση σταμάτησε.")
             }
@@ -978,7 +978,63 @@ private fun loadMotionEvents(context: Context): List<JSONObject> {
     }.getOrDefault(emptyList())
 }
 
-private fun recordMotionEvent(context: Context, camera: CameraEntry) {
+private suspend fun captureOnvifMotionSnapshot(context: Context, camera: CameraEntry): String? =
+    withContext(Dispatchers.IO) {
+        runCatching {
+            val capabilities = onvifSoapRequest(
+                camera, camera.address.trim(),
+                "http://www.onvif.org/ver10/device/wsdl/GetCapabilities",
+                "<tds:GetCapabilities><tds:Category>Media</tds:Category></tds:GetCapabilities>"
+            )
+            val mediaBlock = Regex(
+                "<(?:\\w+:)?Media\\b[^>]*>(.*?)</(?:\\w+:)?Media>",
+                setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+            ).find(capabilities)?.groupValues?.get(1) ?: error("No ONVIF Media service")
+            val mediaUrl = Regex(
+                "<(?:\\w+:)?XAddr[^>]*>(.*?)</(?:\\w+:)?XAddr>", RegexOption.IGNORE_CASE
+            ).find(mediaBlock)?.groupValues?.get(1)?.trim()?.let(::xmlUnescape)
+                ?: error("No ONVIF Media endpoint")
+            val profiles = onvifSoapRequest(
+                camera, mediaUrl,
+                "http://www.onvif.org/ver10/media/wsdl/GetProfiles",
+                "<trt:GetProfiles/>"
+            )
+            val profileToken = selectOnvifProfileToken(profiles)
+            val snapshotResponse = onvifSoapRequest(
+                camera, mediaUrl,
+                "http://www.onvif.org/ver10/media/wsdl/GetSnapshotUri",
+                "<trt:GetSnapshotUri><trt:ProfileToken>${xmlEscape(profileToken)}</trt:ProfileToken></trt:GetSnapshotUri>"
+            )
+            val snapshotUrl = Regex(
+                "<(?:\\w+:)?Uri[^>]*>(.*?)</(?:\\w+:)?Uri>", RegexOption.IGNORE_CASE
+            ).find(snapshotResponse)?.groupValues?.get(1)?.trim()?.let(::xmlUnescape)
+                ?: error("Camera did not return a snapshot URI")
+            val connection = java.net.URL(snapshotUrl).openConnection() as java.net.HttpURLConnection
+            try {
+                connection.connectTimeout = 7000
+                connection.readTimeout = 10000
+                if (camera.username.isNotBlank()) {
+                    val credentials = Base64.encodeToString(
+                        "${camera.username}:${camera.password}".toByteArray(Charsets.UTF_8),
+                        Base64.NO_WRAP
+                    )
+                    connection.setRequestProperty("Authorization", "Basic $credentials")
+                }
+                check(connection.responseCode in 200..299) { "Snapshot HTTP ${connection.responseCode}" }
+                val directory = File(
+                    context.getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: context.filesDir,
+                    "MY-CAMERAS-MOTION"
+                ).apply { mkdirs() }
+                val target = File(directory, "motion-${camera.id}-${System.currentTimeMillis()}.jpg")
+                connection.inputStream.use { input -> target.outputStream().use { output -> input.copyTo(output) } }
+                target.absolutePath
+            } finally {
+                connection.disconnect()
+            }
+        }.getOrNull()
+    }
+
+private fun recordMotionEvent(context: Context, camera: CameraEntry, snapshotPath: String?) {
     val prefs = context.getSharedPreferences("my_cameras_motion_history", Context.MODE_PRIVATE)
     val existing = runCatching { JSONArray(prefs.getString("events", "[]") ?: "[]") }
         .getOrDefault(JSONArray())
@@ -986,7 +1042,7 @@ private fun recordMotionEvent(context: Context, camera: CameraEntry) {
     updated.put(JSONObject()
         .put("cameraId", camera.id)
         .put("cameraName", camera.name)
-        .put("timestamp", System.currentTimeMillis()))
+        .put("timestamp", System.currentTimeMillis())\n        .put("snapshotPath", snapshotPath.orEmpty()))
     for (index in 0 until minOf(existing.length(), 199)) {
         updated.put(existing.getJSONObject(index))
     }
