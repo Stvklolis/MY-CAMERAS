@@ -1207,6 +1207,13 @@ private fun xmlEscape(value: String): String = value
     .replace("\"", "&quot;")
     .replace("'", "&apos;")
 
+private fun xmlUnescape(value: String): String = value
+    .replace("&lt;", "<")
+    .replace("&gt;", ">")
+    .replace("&quot;", "\"")
+    .replace("&apos;", "'")
+    .replace("&amp;", "&")
+
 private fun onvifSecurityHeader(camera: CameraEntry): String {
     if (camera.username.isBlank()) return ""
     val nonce = ByteArray(16).also { SecureRandom().nextBytes(it) }
@@ -1250,11 +1257,11 @@ private suspend fun resolveOnvifStream(camera:CameraEntry):String = withContext(
   } finally { c.disconnect() }
  }
  val caps=request(endpoint,"http://www.onvif.org/ver10/device/wsdl/GetCapabilities","<tds:GetCapabilities><tds:Category>Media</tds:Category></tds:GetCapabilities>")
- val media=Regex("<(?:\\w+:)?XAddr[^>]*>(.*?)</(?:\\w+:)?XAddr>",RegexOption.IGNORE_CASE).find(caps)?.groupValues?.get(1)?.trim() ?: error("Δεν βρέθηκε Media service.")
+ val media=Regex("<(?:\\w+:)?XAddr[^>]*>(.*?)</(?:\\w+:)?XAddr>",RegexOption.IGNORE_CASE).find(caps)?.groupValues?.get(1)?.trim()?.let(::xmlUnescape) ?: error("Δεν βρέθηκε Media service.")
  val profiles=request(media,"http://www.onvif.org/ver10/media/wsdl/GetProfiles","<trt:GetProfiles/>")
  val token=Regex("<(?:\\w+:)?Profiles\\b[^>]*token=\"([^\"]+)\"",RegexOption.IGNORE_CASE).find(profiles)?.groupValues?.get(1) ?: error("Δεν βρέθηκε ONVIF profile.")
  val stream=request(media,"http://www.onvif.org/ver10/media/wsdl/GetStreamUri","<trt:GetStreamUri><trt:StreamSetup><tt:Stream>RTP-Unicast</tt:Stream><tt:Transport><tt:Protocol>RTSP</tt:Protocol></tt:Transport></trt:StreamSetup><trt:ProfileToken>"+token+"</trt:ProfileToken></trt:GetStreamUri>")
- Regex("<(?:\\w+:)?Uri[^>]*>(.*?)</(?:\\w+:)?Uri>",RegexOption.IGNORE_CASE).find(stream)?.groupValues?.get(1)?.trim() ?: error("Δεν επιστράφηκε RTSP URI.")
+ Regex("<(?:\\w+:)?Uri[^>]*>(.*?)</(?:\\w+:)?Uri>",RegexOption.IGNORE_CASE).find(stream)?.groupValues?.get(1)?.trim()?.let(::xmlUnescape) ?: error("Δεν επιστράφηκε RTSP URI.")
 }
 
 
@@ -1281,17 +1288,17 @@ private suspend fun sendOnvifPtz(camera:CameraEntry, pan:Float, tilt:Float, zoom
  val capabilities=soap(endpoint,"http://www.onvif.org/ver10/device/wsdl/GetCapabilities","<tds:GetCapabilities><tds:Category>All</tds:Category></tds:GetCapabilities>")
  val ptzBlock=Regex("<(?:\\w+:)?PTZ\\b[^>]*>(.*?)</(?:\\w+:)?PTZ>",setOf(RegexOption.IGNORE_CASE,RegexOption.DOT_MATCHES_ALL)).find(capabilities)?.groupValues?.get(1)
   ?: error("Η κάμερα δεν δηλώνει υπηρεσία PTZ.")
- val ptzUrl=Regex("<(?:\\w+:)?XAddr[^>]*>(.*?)</(?:\\w+:)?XAddr>",RegexOption.IGNORE_CASE).find(ptzBlock)?.groupValues?.get(1)?.trim()
+ val ptzUrl=Regex("<(?:\\w+:)?XAddr[^>]*>(.*?)</(?:\\w+:)?XAddr>",RegexOption.IGNORE_CASE).find(ptzBlock)?.groupValues?.get(1)?.trim()?.let(::xmlUnescape)
   ?: error("Δεν βρέθηκε διεύθυνση PTZ.")
  val mediaBlock=Regex("<(?:\\w+:)?Media\\b[^>]*>(.*?)</(?:\\w+:)?Media>",setOf(RegexOption.IGNORE_CASE,RegexOption.DOT_MATCHES_ALL)).find(capabilities)?.groupValues?.get(1)
   ?: error("Δεν βρέθηκε υπηρεσία Media.")
- val mediaUrl=Regex("<(?:\\w+:)?XAddr[^>]*>(.*?)</(?:\\w+:)?XAddr>",RegexOption.IGNORE_CASE).find(mediaBlock)?.groupValues?.get(1)?.trim()
+ val mediaUrl=Regex("<(?:\\w+:)?XAddr[^>]*>(.*?)</(?:\\w+:)?XAddr>",RegexOption.IGNORE_CASE).find(mediaBlock)?.groupValues?.get(1)?.trim()?.let(::xmlUnescape)
   ?: error("Δεν βρέθηκε διεύθυνση Media.")
  val profiles=soap(mediaUrl,"http://www.onvif.org/ver10/media/wsdl/GetProfiles","<trt:GetProfiles/>")
  val token=Regex("<(?:\\w+:)?Profiles\\b[^>]*token=\"([^\"]+)\"",RegexOption.IGNORE_CASE).find(profiles)?.groupValues?.get(1)
   ?: error("Δεν βρέθηκε ONVIF profile.")
  if(stop) {
-  soap(ptzUrl,"http://www.onvif.org/ver20/ptz/wsdl/Stop","<tptz:Stop><tptz:ProfileToken>$token</tptz:ProfileToken><tptz:PanTilt>true</tptz:PanTilt><tptz:Zoom>true</tptz:Zoom></tptz:Stop>")
+  soap(ptzUrl,"http://www.onvif.org/ver20/ptz/wsdl/Stop","<tptz:Stop><tptz:ProfileToken>${xmlEscape(token)}</tptz:ProfileToken><tptz:PanTilt>true</tptz:PanTilt><tptz:Zoom>true</tptz:Zoom></tptz:Stop>")
  } else {
   val body="<tptz:ContinuousMove><tptz:ProfileToken>$token</tptz:ProfileToken><tptz:Velocity><tt:PanTilt x=\"$pan\" y=\"$tilt\"/><tt:Zoom x=\"$zoom\"/></tptz:Velocity><tptz:Timeout>PT2S</tptz:Timeout></tptz:ContinuousMove>"
   soap(ptzUrl,"http://www.onvif.org/ver20/ptz/wsdl/ContinuousMove",body)
@@ -1304,7 +1311,7 @@ private suspend fun discoverOnvif(context:Context):List<CameraEntry> = withConte
  try{
   val xml="""<?xml version="1.0" encoding="UTF-8"?><e:Envelope xmlns:e="http://www.w3.org/2003/05/soap-envelope" xmlns:w="http://schemas.xmlsoap.org/ws/2004/08/addressing" xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery" xmlns:dn="http://www.onvif.org/ver10/network/wsdl"><e:Header><w:MessageID>urn:uuid:${UUID.randomUUID()}</w:MessageID><w:To>urn:schemas-xmlsoap-org:ws:2005:04:discovery</w:To><w:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</w:Action></e:Header><e:Body><d:Probe><d:Types>dn:NetworkVideoTransmitter</d:Types></d:Probe></e:Body></e:Envelope>""".toByteArray(Charsets.UTF_8)
   DatagramSocket(null).use{s->s.reuseAddress=true;s.soTimeout=700;s.bind(InetSocketAddress(0));s.send(DatagramPacket(xml,xml.size,InetAddress.getByName("239.255.255.250"),3702));val end=System.currentTimeMillis()+5000
-   while(System.currentTimeMillis()<end){try{val b=ByteArray(16000);val p=DatagramPacket(b,b.size);s.receive(p);val body=String(p.data,p.offset,p.length,Charsets.UTF_8);val x=Regex("<(?:\\w+:)?XAddrs[^>]*>(.*?)</(?:\\w+:)?XAddrs>",RegexOption.IGNORE_CASE).find(body)?.groupValues?.get(1)?.trim()?.split(Regex("\\s+"))?.firstOrNull().orEmpty();val ip=p.address.hostAddress;val scope=Regex("<(?:\\w+:)?Scopes[^>]*>(.*?)</(?:\\w+:)?Scopes>",RegexOption.IGNORE_CASE).find(body)?.groupValues?.get(1)?.substringAfterLast("/")?.take(40)?.takeIf{it.isNotBlank()}?:"Κάμερα ONVIF";found[ip]=CameraEntry(name=scope,host=ip,port="554",protocol="ONVIF",address=x)}catch(_:SocketTimeoutException){}}
+   while(System.currentTimeMillis()<end){try{val b=ByteArray(16000);val p=DatagramPacket(b,b.size);s.receive(p);val body=String(p.data,p.offset,p.length,Charsets.UTF_8);val x=Regex("<(?:\\w+:)?XAddrs[^>]*>(.*?)</(?:\\w+:)?XAddrs>",RegexOption.IGNORE_CASE).find(body)?.groupValues?.get(1)?.trim()?.split(Regex("\\s+"))?.firstOrNull()?.let(::xmlUnescape).orEmpty();val ip=p.address.hostAddress;val scope=Regex("<(?:\\w+:)?Scopes[^>]*>(.*?)</(?:\\w+:)?Scopes>",RegexOption.IGNORE_CASE).find(body)?.groupValues?.get(1)?.substringAfterLast("/")?.take(40)?.takeIf{it.isNotBlank()}?:"Κάμερα ONVIF";found[ip]=CameraEntry(name=scope,host=ip,port="554",protocol="ONVIF",address=x)}catch(_:SocketTimeoutException){}}
   }
  }catch(_:Exception){}finally{runCatching{if(lock.isHeld)lock.release()}}
  found.values.toList()
