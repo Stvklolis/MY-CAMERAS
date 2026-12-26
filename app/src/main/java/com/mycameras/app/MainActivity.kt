@@ -1049,8 +1049,9 @@ private fun recordMotionEvent(context: Context, camera: CameraEntry, snapshotPat
     prefs.edit().putString("events", updated.toString()).apply()
 }
 
-private fun showMotionNotification(context: Context, camera: CameraEntry) {
-    recordMotionEvent(context, camera)
+private suspend fun showMotionNotification(context: Context, camera: CameraEntry) {
+    val snapshotPath = captureOnvifMotionSnapshot(context, camera)
+    recordMotionEvent(context, camera, snapshotPath)
     val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     val channelId = "camera_motion_events"
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -1066,7 +1067,7 @@ private fun showMotionNotification(context: Context, camera: CameraEntry) {
         camera.id.hashCode() and 0x7fffffff,
         builder.setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle("Κίνηση: ${camera.name}")
-            .setContentText("Η κάμερα ανέφερε συμβάν κίνησης.")
+            .setContentText(if (snapshotPath != null) "Αποθηκεύτηκε αυτόματο στιγμιότυπο." else "Η κάμερα ανέφερε συμβάν κίνησης.")
             .setAutoCancel(true)
             .build()
     )
