@@ -220,7 +220,7 @@ private fun securePrefs(context:Context)=try {
       if(backupMessage.isNotBlank())Text(backupMessage,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.secondary)
       Text("Ασφάλεια: τα στοιχεία σύνδεσης αποθηκεύονται τοπικά σε κρυπτογραφημένες προτιμήσεις Android (με εφεδρική αποθήκευση αν η συσκευή δεν υποστηρίζει την κρυπτογράφηση).",style=MaterialTheme.typography.bodyMedium)
       Text("Η πρόσβαση εκτός σπιτιού, ειδοποιήσεις κίνησης και PTZ απαιτούν έλεγχο συμβατότητας ανά μοντέλο κάμερας.",style=MaterialTheme.typography.bodySmall)
-      Text("MY CAMERAS · 0.6.2",style=MaterialTheme.typography.labelSmall)
+      Text("MY CAMERAS · 0.6.3",style=MaterialTheme.typography.labelSmall)
     }
     multiView -> MultiCameraScreen(cameras)
     selected!=null -> LiveCameraScreen(selected!!, snapshotFolder, retentionDays, maxStorageGb)
@@ -937,11 +937,11 @@ private fun showMotionNotification(context: Context, camera: CameraEntry) {
     val mediaSource=buildCameraMediaSource(appContext,raw,camera.username,camera.password)
     if(mediaSource!=null){setMediaSource(mediaSource);prepare();playWhenReady=true}else error="Μη υποστηριζόμενη διεύθυνση ροής"
    }
-   addListener(object:Player.Listener{override fun onPlaybackStateChanged(playbackState:Int){connectionStatus=when(playbackState){Player.STATE_BUFFERING->"Σύνδεση / φόρτωση εικόνας…";Player.STATE_READY->"Συνδεδεμένη";Player.STATE_ENDED->"Η ροή ολοκληρώθηκε";else->connectionStatus}};override fun onPlayerError(e:androidx.media3.common.PlaybackException){error=e.message?:"Αποτυχία σύνδεσης";connectionStatus="Χωρίς σύνδεση · επαναπροσπάθεια σε λίγο";retryAttempt++}})
+   addListener(object:Player.Listener{override fun onPlaybackStateChanged(playbackState:Int){connectionStatus=when(playbackState){Player.STATE_BUFFERING->"Σύνδεση / φόρτωση εικόνας…";Player.STATE_READY->{retryAttempt=0;error="";"Συνδεδεμένη"};Player.STATE_ENDED->"Η ροή ολοκληρώθηκε";else->connectionStatus}};override fun onPlayerError(e:androidx.media3.common.PlaybackException){error=e.message?:"Αποτυχία σύνδεσης";connectionStatus="Χωρίς σύνδεση · επαναπροσπάθεια σε λίγο";retryAttempt++}})
   }
  }
  DisposableEffect(player){onDispose{player.release()}}
- LaunchedEffect(player,retryAttempt){if(retryAttempt>0){delay((5000L*(1L shl (retryAttempt-1).coerceAtMost(2))).coerceAtMost(20000L));error="";player.prepare();player.playWhenReady=true}}
+ LaunchedEffect(player,retryAttempt){if(retryAttempt>0){val attempt=retryAttempt;delay((5000L*(1L shl (attempt-1).coerceAtMost(2))).coerceAtMost(20000L));if(retryAttempt==attempt){error="";player.stop();player.clearMediaItems();val raw=camera.streamUrl.trim();val source=buildCameraMediaSource(appContext,raw,camera.username,camera.password);if(source!=null){player.setMediaSource(source);player.prepare();player.playWhenReady=true}else{error="Μη υποστηριζόμενη διεύθυνση ροής";connectionStatus="Μη υποστηριζόμενη ροή"}}}}
  Column(Modifier.fillMaxSize().padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
   Text(camera.name,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
   Text(connectionStatus,style=MaterialTheme.typography.bodySmall,color=if(connectionStatus=="Συνδεδεμένη")MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary)
@@ -1352,8 +1352,7 @@ private suspend fun sendOnvifPtz(camera:CameraEntry, pan:Float, tilt:Float, zoom
  val mediaUrl=Regex("<(?:\\w+:)?XAddr[^>]*>(.*?)</(?:\\w+:)?XAddr>",RegexOption.IGNORE_CASE).find(mediaBlock)?.groupValues?.get(1)?.trim()?.let(::xmlUnescape)
   ?: error("Δεν βρέθηκε διεύθυνση Media.")
  val profiles=soap(mediaUrl,"http://www.onvif.org/ver10/media/wsdl/GetProfiles","<trt:GetProfiles/>")
- val token=selectOnvifProfileToken(profiles)
-  ?: error("Δεν βρέθηκε ONVIF profile.")
+ val token=selectOnvifProfileToken(profiles, preferPtz = true)
  if(stop) {
   soap(ptzUrl,"http://www.onvif.org/ver20/ptz/wsdl/Stop","<tptz:Stop><tptz:ProfileToken>${xmlEscape(token)}</tptz:ProfileToken><tptz:PanTilt>true</tptz:PanTilt><tptz:Zoom>true</tptz:Zoom></tptz:Stop>")
  } else {
