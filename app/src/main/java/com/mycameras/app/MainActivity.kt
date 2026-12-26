@@ -221,7 +221,7 @@ private fun securePrefs(context:Context)=try {
       if(backupMessage.isNotBlank())Text(backupMessage,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.secondary)
       Text("Ασφάλεια: τα στοιχεία σύνδεσης αποθηκεύονται τοπικά σε κρυπτογραφημένες προτιμήσεις Android (με εφεδρική αποθήκευση αν η συσκευή δεν υποστηρίζει την κρυπτογράφηση).",style=MaterialTheme.typography.bodyMedium)
       Text("Η πρόσβαση εκτός σπιτιού, ειδοποιήσεις κίνησης και PTZ απαιτούν έλεγχο συμβατότητας ανά μοντέλο κάμερας.",style=MaterialTheme.typography.bodySmall)
-      Text("MY CAMERAS · 0.6.3",style=MaterialTheme.typography.labelSmall)
+      Text("MY CAMERAS · 0.6.4",style=MaterialTheme.typography.labelSmall)
     }
     multiView -> MultiCameraScreen(cameras)
     selected!=null -> LiveCameraScreen(selected!!, snapshotFolder, retentionDays, maxStorageGb)
