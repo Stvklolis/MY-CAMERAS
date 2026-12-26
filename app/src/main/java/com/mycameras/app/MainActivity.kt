@@ -242,7 +242,7 @@ private fun securePrefs(context:Context)=try {
         motionEvents=emptyList()
        },enabled=motionEvents.isNotEmpty()) { Text("Καθαρισμός ιστορικού") }
       }
-      Text("MY CAMERAS · 0.6.7",style=MaterialTheme.typography.labelSmall)
+      Text("MY CAMERAS · 0.6.8",style=MaterialTheme.typography.labelSmall)
     }
     multiView -> MultiCameraScreen(cameras)
     selected!=null -> LiveCameraScreen(selected!!, snapshotFolder, retentionDays, maxStorageGb)
