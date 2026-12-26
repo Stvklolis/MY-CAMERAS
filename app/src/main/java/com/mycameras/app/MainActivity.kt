@@ -823,16 +823,55 @@ private fun stopMotionMonitoring(context: Context) {
     context.stopService(Intent(context, MotionMonitoringService::class.java))
 }
 private fun containsActiveMotionEvent(xml: String): Boolean {
-    val messages = Regex(
-        "<(?:\\w+:)?NotificationMessage\\b[^>]*>(.*?)</(?:\\w+:)?NotificationMessage>",
-        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-    ).findAll(xml).map { it.groupValues[1] }
-    return messages.any { message ->
-        val motionTopic = Regex("Motion|CellMotion|IsMotion", RegexOption.IGNORE_CASE).containsMatchIn(message)
-        val activeValue = Regex("""(?:Value\s*=\s*["']true["']|>\s*true\s*<)""", RegexOption.IGNORE_CASE)
-            .containsMatchIn(message)
-        motionTopic && activeValue
-    }
+    return runCatching {
+        val parser = android.util.Xml.newPullParser()
+        parser.setInput(java.io.StringReader(xml))
+        var notificationDepth = -1
+        var topicDepth = -1
+        var topic = StringBuilder()
+        var motionActive = false
+        var eventActive = false
+
+        while (parser.eventType != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+            when (parser.eventType) {
+                org.xmlpull.v1.XmlPullParser.START_TAG -> {
+                    val tag = parser.name.substringAfter(':')
+                    if (tag.equals("NotificationMessage", ignoreCase = true)) {
+                        notificationDepth = parser.depth
+                        topicDepth = -1
+                        topic = StringBuilder()
+                        motionActive = false
+                    } else if (notificationDepth >= 0) {
+                        if (tag.equals("Topic", ignoreCase = true)) topicDepth = parser.depth
+                        if (tag.equals("SimpleItem", ignoreCase = true)) {
+                            val itemName = parser.getAttributeValue(null, "Name").orEmpty()
+                            val itemValue = parser.getAttributeValue(null, "Value").orEmpty()
+                            if (itemName.contains("Motion", ignoreCase = true)) {
+                                motionActive = itemValue.equals("true", true) || itemValue == "1"
+                            }
+                        }
+                    }
+                }
+                org.xmlpull.v1.XmlPullParser.TEXT -> {
+                    if (notificationDepth >= 0 && topicDepth >= 0) topic.append(parser.text)
+                }
+                org.xmlpull.v1.XmlPullParser.END_TAG -> {
+                    val tag = parser.name.substringAfter(':')
+                    if (tag.equals("Topic", ignoreCase = true)) topicDepth = -1
+                    if (tag.equals("NotificationMessage", ignoreCase = true) &&
+                        notificationDepth == parser.depth
+                    ) {
+                        val isMotionTopic = topic.contains("Motion", ignoreCase = true) ||
+                            topic.contains("CellMotion", ignoreCase = true)
+                        if (isMotionTopic && motionActive) eventActive = true
+                        notificationDepth = -1
+                    }
+                }
+            }
+            parser.next()
+        }
+        eventActive
+    }.getOrDefault(false)
 }
 
 private fun showMotionNotification(context: Context, camera: CameraEntry) {
