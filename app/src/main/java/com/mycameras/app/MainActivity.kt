@@ -1253,6 +1253,24 @@ private fun xmlUnescape(value: String): String = value
     .replace("&apos;", "'")
     .replace("&amp;", "&")
 
+private fun selectOnvifProfileToken(profilesXml: String, preferPtz: Boolean = false): String {
+    val profilePattern = Regex(
+        "<(?:\\w+:)?Profiles\\b([^>]*)>(.*?)</(?:\\w+:)?Profiles>",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    val matches = profilePattern.findAll(profilesXml).toList()
+    val selected = if (preferPtz) {
+        matches.firstOrNull { it.groupValues[2].contains("PTZConfiguration", ignoreCase = true) }
+            ?: matches.firstOrNull()
+    } else {
+        matches.firstOrNull()
+    }
+    val attributes = selected?.groupValues?.get(1) ?: error("Δεν βρέθηκε ONVIF profile.")
+    return Regex("""token=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+        .find(attributes)?.groupValues?.get(1)
+        ?: error("Το ONVIF profile δεν περιέχει token.")
+}
+
 private fun onvifSecurityHeader(camera: CameraEntry): String {
     if (camera.username.isBlank()) return ""
     val nonce = ByteArray(16).also { SecureRandom().nextBytes(it) }
@@ -1298,8 +1316,8 @@ private suspend fun resolveOnvifStream(camera:CameraEntry):String = withContext(
  val caps=request(endpoint,"http://www.onvif.org/ver10/device/wsdl/GetCapabilities","<tds:GetCapabilities><tds:Category>Media</tds:Category></tds:GetCapabilities>")
  val media=Regex("<(?:\\w+:)?XAddr[^>]*>(.*?)</(?:\\w+:)?XAddr>",RegexOption.IGNORE_CASE).find(caps)?.groupValues?.get(1)?.trim()?.let(::xmlUnescape) ?: error("Δεν βρέθηκε Media service.")
  val profiles=request(media,"http://www.onvif.org/ver10/media/wsdl/GetProfiles","<trt:GetProfiles/>")
- val token=Regex("<(?:\\w+:)?Profiles\\b[^>]*token=\"([^\"]+)\"",RegexOption.IGNORE_CASE).find(profiles)?.groupValues?.get(1) ?: error("Δεν βρέθηκε ONVIF profile.")
- val stream=request(media,"http://www.onvif.org/ver10/media/wsdl/GetStreamUri","<trt:GetStreamUri><trt:StreamSetup><tt:Stream>RTP-Unicast</tt:Stream><tt:Transport><tt:Protocol>RTSP</tt:Protocol></tt:Transport></trt:StreamSetup><trt:ProfileToken>"+token+"</trt:ProfileToken></trt:GetStreamUri>")
+ val token=selectOnvifProfileToken(profiles)
+ val stream=request(media,"http://www.onvif.org/ver10/media/wsdl/GetStreamUri","<trt:GetStreamUri><trt:StreamSetup><tt:Stream>RTP-Unicast</tt:Stream><tt:Transport><tt:Protocol>RTSP</tt:Protocol></tt:Transport></trt:StreamSetup><trt:ProfileToken>"+xmlEscape(token)+"</trt:ProfileToken></trt:GetStreamUri>")
  Regex("<(?:\\w+:)?Uri[^>]*>(.*?)</(?:\\w+:)?Uri>",RegexOption.IGNORE_CASE).find(stream)?.groupValues?.get(1)?.trim()?.let(::xmlUnescape) ?: error("Δεν επιστράφηκε RTSP URI.")
 }
 
@@ -1334,7 +1352,7 @@ private suspend fun sendOnvifPtz(camera:CameraEntry, pan:Float, tilt:Float, zoom
  val mediaUrl=Regex("<(?:\\w+:)?XAddr[^>]*>(.*?)</(?:\\w+:)?XAddr>",RegexOption.IGNORE_CASE).find(mediaBlock)?.groupValues?.get(1)?.trim()?.let(::xmlUnescape)
   ?: error("Δεν βρέθηκε διεύθυνση Media.")
  val profiles=soap(mediaUrl,"http://www.onvif.org/ver10/media/wsdl/GetProfiles","<trt:GetProfiles/>")
- val token=Regex("<(?:\\w+:)?Profiles\\b[^>]*token=\"([^\"]+)\"",RegexOption.IGNORE_CASE).find(profiles)?.groupValues?.get(1)
+ val token=selectOnvifProfileToken(profiles)
   ?: error("Δεν βρέθηκε ONVIF profile.")
  if(stop) {
   soap(ptzUrl,"http://www.onvif.org/ver20/ptz/wsdl/Stop","<tptz:Stop><tptz:ProfileToken>${xmlEscape(token)}</tptz:ProfileToken><tptz:PanTilt>true</tptz:PanTilt><tptz:Zoom>true</tptz:Zoom></tptz:Stop>")
