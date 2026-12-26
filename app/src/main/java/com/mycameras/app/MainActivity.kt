@@ -1034,6 +1034,14 @@ private suspend fun captureOnvifMotionSnapshot(context: Context, camera: CameraE
         }.getOrNull()
     }
 
+private fun snapshotPathAvailable(context: Context, camera: CameraEntry): Boolean {
+    val latestSnapshot = loadMotionEvents(context)
+        .firstOrNull { it.optString("cameraId") == camera.id }
+        ?.optString("snapshotPath")
+        ?.takeIf { it.isNotBlank() }
+    return latestSnapshot?.let { File(it).isFile } == true
+}
+
 private fun recordMotionEvent(context: Context, camera: CameraEntry, snapshotPath: String?) {
     val prefs = context.getSharedPreferences("my_cameras_motion_history", Context.MODE_PRIVATE)
     val existing = runCatching { JSONArray(prefs.getString("events", "[]") ?: "[]") }
