@@ -1042,7 +1042,8 @@ private fun recordMotionEvent(context: Context, camera: CameraEntry, snapshotPat
     updated.put(JSONObject()
         .put("cameraId", camera.id)
         .put("cameraName", camera.name)
-        .put("timestamp", System.currentTimeMillis())\n        .put("snapshotPath", snapshotPath.orEmpty()))
+        .put("timestamp", System.currentTimeMillis())
+        .put("snapshotPath", snapshotPath.orEmpty()))
     for (index in 0 until minOf(existing.length(), 199)) {
         updated.put(existing.getJSONObject(index))
     }
