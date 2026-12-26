@@ -1,4 +1,4 @@
-# MY CAMERAS 0.6.7
+# MY CAMERAS 0.6.8
 
 Android εφαρμογή για τοπική διαχείριση IP καμερών με RTSP και ONVIF.
 
@@ -27,5 +27,9 @@ Android εφαρμογή για τοπική διαχείριση IP καμερ�
 Το GitHub Actions workflow δημιουργεί debug APK με Java 17 και Gradle.
 
 
-## 0.6.7
+## 0.6.8
 - Added a persistent local motion-event history with the latest 200 ONVIF motion events and in-app refresh/clear controls.
+
+
+## 0.6.8
+- Restores explicitly enabled ONVIF motion monitoring after Android device reboot, using locally stored camera configuration.
