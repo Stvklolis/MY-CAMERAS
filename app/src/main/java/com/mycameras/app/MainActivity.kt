@@ -799,7 +799,7 @@ class MotionMonitoringService : Service() {
         if (monitoringJobs[camera.id]?.isActive != true) {
             monitoringJobs[camera.id] = serviceScope.launch {
                 try { monitorOnvifMotion(camera, this@MotionMonitoringService) { } }
-                catch (_: kotlinx.coroutines.CancellationException) { throw }
+                catch (error: kotlinx.coroutines.CancellationException) { throw error }
                 catch (_: Exception) { monitoringJobs.remove(camera.id); if (monitoringJobs.isEmpty()) stopSelf() }
             }
         }
