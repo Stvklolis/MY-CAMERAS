@@ -147,6 +147,7 @@ private fun securePrefs(context:Context)=try {
  var scanning by remember{mutableStateOf(false)}
  var message by remember{mutableStateOf("Πρόσθεσε κάμερα με RTSP ή αναζήτησε συσκευές ONVIF στο Wi-Fi.")}
  var backupMessage by remember{mutableStateOf("")}
+ var motionEvents by remember { mutableStateOf(loadMotionEvents(context)) }
  var snapshotFolder by remember{mutableStateOf(prefs.getString("snapshot_folder",null))}
  var retentionDays by remember{mutableIntStateOf(prefs.getInt("recording_retention_days",0))}
  var maxStorageGb by remember{mutableIntStateOf(prefs.getInt("recording_max_storage_gb",0))}
@@ -221,7 +222,27 @@ private fun securePrefs(context:Context)=try {
       if(backupMessage.isNotBlank())Text(backupMessage,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.secondary)
       Text("Ασφάλεια: τα στοιχεία σύνδεσης αποθηκεύονται τοπικά σε κρυπτογραφημένες προτιμήσεις Android (με εφεδρική αποθήκευση αν η συσκευή δεν υποστηρίζει την κρυπτογράφηση).",style=MaterialTheme.typography.bodyMedium)
       Text("Η πρόσβαση εκτός σπιτιού, ειδοποιήσεις κίνησης και PTZ απαιτούν έλεγχο συμβατότητας ανά μοντέλο κάμερας.",style=MaterialTheme.typography.bodySmall)
-      Text("MY CAMERAS · 0.6.6",style=MaterialTheme.typography.labelSmall)
+      Text("Ιστορικό ανίχνευσης κίνησης",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+      Text("Αποθηκεύονται τοπικά έως 200 πρόσφατα συμβάντα ONVIF.",style=MaterialTheme.typography.bodySmall)
+      if (motionEvents.isEmpty()) {
+       Text("Δεν υπάρχουν καταγεγραμμένα συμβάντα.",style=MaterialTheme.typography.bodySmall)
+      } else {
+       motionEvents.take(20).forEach { event ->
+        ListItem(
+         headlineContent = { Text(event.optString("cameraName", "Κάμερα")) },
+         supportingContent = { Text(java.util.Date(event.optLong("timestamp")).toString()) },
+         leadingContent = { Icon(Icons.Default.NotificationsActive, null) }
+        )
+       }
+      }
+      Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+       OutlinedButton(onClick={motionEvents=loadMotionEvents(context)}) { Text("Ανανέωση") }
+       TextButton(onClick={
+        context.getSharedPreferences("my_cameras_motion_history",Context.MODE_PRIVATE).edit().remove("events").apply()
+        motionEvents=emptyList()
+       },enabled=motionEvents.isNotEmpty()) { Text("Καθαρισμός ιστορικού") }
+      }
+      Text("MY CAMERAS · 0.6.7",style=MaterialTheme.typography.labelSmall)
     }
     multiView -> MultiCameraScreen(cameras)
     selected!=null -> LiveCameraScreen(selected!!, snapshotFolder, retentionDays, maxStorageGb)
@@ -906,7 +927,33 @@ private fun containsActiveMotionEvent(xml: String): Boolean {
     }.getOrDefault(false)
 }
 
+private fun loadMotionEvents(context: Context): List<JSONObject> {
+    val raw = context.getSharedPreferences("my_cameras_motion_history", Context.MODE_PRIVATE)
+        .getString("events", "[]") ?: "[]"
+    return runCatching {
+        val array = JSONArray(raw)
+        (0 until array.length()).map { array.getJSONObject(it) }
+            .sortedByDescending { it.optLong("timestamp") }
+    }.getOrDefault(emptyList())
+}
+
+private fun recordMotionEvent(context: Context, camera: CameraEntry) {
+    val prefs = context.getSharedPreferences("my_cameras_motion_history", Context.MODE_PRIVATE)
+    val existing = runCatching { JSONArray(prefs.getString("events", "[]") ?: "[]") }
+        .getOrDefault(JSONArray())
+    val updated = JSONArray()
+    updated.put(JSONObject()
+        .put("cameraId", camera.id)
+        .put("cameraName", camera.name)
+        .put("timestamp", System.currentTimeMillis()))
+    for (index in 0 until minOf(existing.length(), 199)) {
+        updated.put(existing.getJSONObject(index))
+    }
+    prefs.edit().putString("events", updated.toString()).apply()
+}
+
 private fun showMotionNotification(context: Context, camera: CameraEntry) {
+    recordMotionEvent(context, camera)
     val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     val channelId = "camera_motion_events"
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
