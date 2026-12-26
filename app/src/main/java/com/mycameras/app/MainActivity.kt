@@ -855,6 +855,10 @@ class MotionMonitoringService : Service() {
 }
 
 private fun startMotionMonitoring(context: Context, camera: CameraEntry) {
+    val monitorPrefs = context.getSharedPreferences("my_cameras_monitor_state", Context.MODE_PRIVATE)
+    val activeIds = monitorPrefs.getStringSet("camera_ids", emptySet()).orEmpty().toMutableSet()
+    activeIds.add(camera.id)
+    monitorPrefs.edit().putStringSet("camera_ids", activeIds).apply()
     val intent = Intent(context, MotionMonitoringService::class.java).apply {
         putExtra(MotionMonitoringService.EXTRA_ID, camera.id)
         putExtra(MotionMonitoringService.EXTRA_NAME, camera.name)
@@ -869,12 +873,49 @@ private fun startMotionMonitoring(context: Context, camera: CameraEntry) {
 }
 
 private fun stopMotionMonitoring(context: Context, cameraId: String) {
+    val monitorPrefs = context.getSharedPreferences("my_cameras_monitor_state", Context.MODE_PRIVATE)
+    val activeIds = monitorPrefs.getStringSet("camera_ids", emptySet()).orEmpty().toMutableSet()
+    activeIds.remove(cameraId)
+    monitorPrefs.edit().putStringSet("camera_ids", activeIds).apply()
     val intent = Intent(context, MotionMonitoringService::class.java).apply {
         action = MotionMonitoringService.ACTION_STOP_CAMERA
         putExtra(MotionMonitoringService.EXTRA_ID, cameraId)
     }
     context.startService(intent)
 }
+class MotionMonitoringBootReceiver : android.content.BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        if (intent?.action != Intent.ACTION_BOOT_COMPLETED) return
+        val pending = goAsync()
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                val state = context.getSharedPreferences("my_cameras_monitor_state", Context.MODE_PRIVATE)
+                val activeIds = state.getStringSet("camera_ids", emptySet()).orEmpty()
+                if (activeIds.isEmpty()) return@launch
+                val prefs = securePrefs(context)
+                val cameras = loadCameras(prefs.getString("cameras", "[]") ?: "[]")
+                cameras.filter { it.id in activeIds && it.protocol == "ONVIF" && it.address.isNotBlank() }
+                    .forEach { camera ->
+                        val serviceIntent = Intent(context, MotionMonitoringService::class.java).apply {
+                            putExtra(MotionMonitoringService.EXTRA_ID, camera.id)
+                            putExtra(MotionMonitoringService.EXTRA_NAME, camera.name)
+                            putExtra(MotionMonitoringService.EXTRA_HOST, camera.host)
+                            putExtra(MotionMonitoringService.EXTRA_PORT, camera.port)
+                            putExtra(MotionMonitoringService.EXTRA_ADDRESS, camera.address)
+                            putExtra(MotionMonitoringService.EXTRA_STREAM, camera.streamUrl)
+                            putExtra(MotionMonitoringService.EXTRA_USERNAME, camera.username)
+                            putExtra(MotionMonitoringService.EXTRA_PASSWORD, camera.password)
+                        }
+                        if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(serviceIntent)
+                        else context.startService(serviceIntent)
+                    }
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+}
+
 private fun containsActiveMotionEvent(xml: String): Boolean {
     return runCatching {
         val parser = android.util.Xml.newPullParser()
